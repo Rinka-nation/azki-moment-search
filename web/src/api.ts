@@ -53,6 +53,8 @@ export interface SearchResponse {
   terms: SearchTerm[]
   related: RelatedInfo | null
   counts: Record<Tab, number>
+  /** 上限（新しい 1 万件）で数えるのを止めた件数。その件数は「以上」の意味（ISS-23） */
+  capped: Tab[]
   tiers: Record<string, number>
   tab: Tab
   limit: number
@@ -63,9 +65,20 @@ export interface SearchResponse {
 }
 
 /** counts: false で取ったページ。件数・関連語・tier は数えないので null（最初の検索の値を使い続ける） */
-export type SearchPage = Omit<SearchResponse, 'counts' | 'tiers'> & {
+export type SearchPage = Omit<SearchResponse, 'counts' | 'capped' | 'tiers'> & {
   counts: Record<Tab, number> | null
+  capped: Tab[] | null
   tiers: Record<string, number> | null
+}
+
+/**
+ * 件数の表示。上限で数えるのを止めた件数は、それより多くあり得るので + を付ける（ISS-23）。
+ * 止めた件数の 0 は「新しい 1 万件の中には無い」だけなので、数字を出さない（空文字）
+ */
+export function countText(res: Pick<SearchResponse, 'counts' | 'capped'>, tab: Tab): string {
+  const n = res.counts[tab]
+  if (!res.capped.includes(tab)) return n.toLocaleString()
+  return n ? `${n.toLocaleString()}+` : ''
 }
 
 export interface ContextUtterance {
@@ -123,6 +136,7 @@ export function withCounts(page: SearchPage, prev: SearchResponse): SearchRespon
   return {
     ...page,
     counts: page.counts ?? prev.counts,
+    capped: page.counts ? (page.capped ?? []) : prev.capped,
     related: page.counts ? page.related : prev.related,
     tiers: page.tiers ?? prev.tiers,
   }

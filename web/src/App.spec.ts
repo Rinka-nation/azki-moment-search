@@ -4,11 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Hit, SearchResponse, Tab } from './api'
 
 // 検索の結果で自動でタブを変えたとき、履歴を積まない（NT-007、NT-008。ISS-03）
-function response(counts: Partial<Record<Tab, number>>, related = false): SearchResponse {
+function response(counts: Partial<Record<Tab, number>>, related = false, capped: Tab[] = []): SearchResponse {
   return {
     terms: [],
     related: related ? { tag: 'x', words: [] } : null,
     counts: { match: 0, related: 0, ts: 0, maybe: 0, readout: 0, ...counts },
+    capped,
     tiers: {},
     tab: 'match',
     limit: 20,
@@ -152,6 +153,40 @@ describe('unsubmitted edits', () => {
     const [asked, opts] = vi.mocked(searchApi).mock.calls.at(-1)!
     expect(asked.q).toBe('a')
     expect(opts).toMatchObject({ cursor: '20', counts: false })
+    w.unmount()
+  })
+})
+
+// 件数は新しい 1 万件まで数える。上限で止めた件数には + を付け、一言添える。一致 の 0 でほかのタブへ移らない（ISS-23）
+describe('capped counts', () => {
+  const capped: Tab[] = ['match', 'maybe', 'readout']
+
+  it('marks the counts that stopped at the limit', async () => {
+    next = response({ match: 9412, maybe: 588, ts: 224 }, false, capped)
+    const { w } = await open('/?q=a')
+    expect(w.find('.tabs').text()).toContain('一致 9,412+')
+    expect(w.find('.others').text()).toContain('タイムスタンプ 224')
+    expect(w.find('.others').text()).not.toContain('224+')
+    expect(w.find('.others').text()).toContain('もしかして 588+')
+    expect(w.find('.capped-note').text()).toContain('新しい 1 万件の中で数えた')
+    w.unmount()
+  })
+
+  it('shows no note when every count is exact', async () => {
+    next = response({ match: 5 })
+    const { w } = await open('/?q=a')
+    expect(w.find('.tabs').text()).toContain('一致 5')
+    expect(w.find('.capped-note').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('stays on the match tab when the counts stopped at the limit', async () => {
+    next = response({ match: 0, related: 5, maybe: 10000 }, true, capped)
+    const { w } = await open('/?q=z')
+    expect(location.search).toBe('?q=z')
+    // 止めた件数の 0 は数字を出さない（「0+」と出さない）
+    expect(w.find('.tabs').text()).not.toContain('0+')
+    expect(w.find('.tabs').text()).toContain('関連語 5')
     w.unmount()
   })
 })

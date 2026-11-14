@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
-import type { Member, SearchParams, Sort, Tab } from '@/api'
+import { countText, type Member, type SearchParams, type Sort, type Tab } from '@/api'
 
 import MemberPicker from './MemberPicker.vue'
 
 const params = defineModel<SearchParams>({ required: true })
-defineProps<{ counts: Record<Tab, number> | null }>()
+// capped: 上限で数えるのを止めた件数（+ を付けて出す。ISS-23）
+defineProps<{ counts: Record<Tab, number> | null; capped: Tab[] }>()
 const emit = defineEmits<{ search: []; member: [member: Member]; tab: [tab: Tab] }>()
 
 // 検索欄の下は「ホロメン」「条件」の 2 つのボタンだけにし、中身は押したときだけ開く
@@ -121,7 +122,9 @@ function reset() {
           <input type="radio" name="kind" :checked="isKind(k.id)" @change="pickKind(k.id)" />
           <span class="kind-label">
             {{ k.label }}
-            <span v-if="counts && k.id !== 'match'" class="num">{{ counts[k.id].toLocaleString() }}</span>
+            <span v-if="counts && k.id !== 'match' && countText({ counts, capped }, k.id)" class="num">
+              {{ countText({ counts, capped }, k.id) }}
+            </span>
             <small>{{ k.note }}</small>
           </span>
         </label>

@@ -109,8 +109,9 @@ GET /api/search?q=開拓者&tab=match&sort=new&limit=20
 | `related` | オブジェクト / null | 検索語がホロメン・ユニットのとき。完全一致のとき、`counts=0` のときは null |
 | `related.tag` | 文字列 | タグの名前 |
 | `related.words` | 配列 | 関連語タブの語ごとの件数。多い順。`{word, count}` |
-| `counts` | オブジェクト / null | タブごとの総件数。`match`, `related`, `maybe`, `readout`, `ts`。`counts=0` なら null |
-| `tiers` | オブジェクト / null | tier ごとの件数。キーは 原文、補正、AI修正、読み、候補、読み(部分)、スパチャ読み。`counts=0` なら null |
+| `counts` | オブジェクト / null | タブごとの総件数。`match`, `related`, `maybe`, `readout`, `ts`。`counts=0` なら null。上限で数えるのを止めたものは、その中で数えた件数（下の「件数の上限」） |
+| `capped` | 配列 / null | 上限で数えるのを止めた `counts` のキー。字幕が上限に届けば `match`, `maybe`, `readout`、タイムスタンプが届けば `ts`。無ければ空。`counts=0` なら null（2026-11-14、ISS-23） |
+| `tiers` | オブジェクト / null | tier ごとの件数。キーは 原文、補正、AI修正、読み、候補、読み(部分)、スパチャ読み。`counts=0` なら null。上限で止めたときはその中の件数 |
 | `tab` | 文字列 | 応答のタブ |
 | `limit` | 整数 | 適用した値 |
 | `cursor` | 文字列 / null | 続きを取るときに渡す値。無ければ null |
@@ -128,6 +129,12 @@ GET /api/search?q=開拓者&tab=match&sort=new&limit=20
 | `maybe` | tier 4、5 の字幕 + 話題でない配信の weak の関連語（一致タブと重ならないもの） |
 | `readout` | tier 8 の字幕 |
 | `ts` | タイムスタンプの一致 + 関連語のタイムスタンプ（検索語が全部書かれた行を除く） |
+
+**件数の上限（2026-11-14、ISS-23）**
+
+字幕の一致（tier 0〜5、8 をあわせたもの）は、発言の番号順（build が新しい順に振る）に 1 万件（`search.COUNT_LIMIT`）まで数えて止めます。タイムスタンプの一致も 1 万件までです。止めたときは `capped` にキーが入り、`match`・`maybe`・`readout` の件数は、新しい 1 万件の中の件数です（どれも「それ以上」の意味）。
+
+一致・もしかして などの内訳は、全部を読まないと分からないので、止めたときにタブごとの本当の件数は出せません。たとえば なんか（一致 53,379・もしかして 3,176）は、`match` 9,536・`maybe` 464 と返します。関連語（1 人あたり最大 2,741 行）は上限を設けません。手元の `azkims search`（CLI）は今までどおり全部数えます。
 
 **`hits` の要素**
 
@@ -176,7 +183,7 @@ GET /api/search?q=開拓者&tab=match&sort=new&limit=20
 
 本体がちょうど `limit` 件で終わり、後ろに続けるものがあるときは、次の `cursor` は `"x0"`（続きの先頭）です（`test_page_joins_primary_and_extra` で確認）。
 
-画面は、2 回目以降（さらに読み込む・タブ・語のチップ）を `counts=0` で呼び、最初の検索の `counts`・`related`・`tiers` を使い続けます（`api.withCounts`）。ただし、検索欄や条件の検索語・配信タイトル・日付・完全一致が、表示中の結果を取ったときと違えば、タブ・語のチップでも件数を数えます。さらに読み込むは、表示中の結果と同じ条件で呼びます（2026-11-14、ISS-17）。
+画面は、2 回目以降（さらに読み込む・タブ・語のチップ）を `counts=0` で呼び、最初の検索の `counts`・`capped`・`related`・`tiers` を使い続けます（`api.withCounts`）。ただし、検索欄や条件の検索語・配信タイトル・日付・完全一致が、表示中の結果を取ったときと違えば、タブ・語のチップでも件数を数えます。さらに読み込むは、表示中の結果と同じ条件で呼びます（2026-11-14、ISS-17）。
 
 ### 2.5 応答例
 
@@ -187,6 +194,7 @@ GET /api/search?q=開拓者&tab=match&sort=new&limit=20
   "terms": [{ "surface": "開拓者", "reading": "カイタクシヤ" }],
   "related": null,
   "counts": { "match": 3278, "related": 0, "maybe": 886, "readout": 3, "ts": 241 },
+  "capped": [],
   "tiers": { "原文": "…", "補正": "…", "AI修正": "…", "読み": "…", "候補": "…", "読み(部分)": "…", "スパチャ読み": 3 },
   "tab": "match",
   "limit": 20,
@@ -206,10 +214,19 @@ GET /api/search?q=開拓者&tab=match&sort=new&limit=20
 
 `tiers` の値と `hits` の 20 件の大半は省略しています。
 
+件数を上限で止めたとき（`q=なんか`。手元、588 配信、2026-11-15）
+
+```json
+{
+  "counts": { "match": 9536, "related": 0, "maybe": 464, "readout": 0, "ts": 224 },
+  "capped": ["match", "maybe", "readout"]
+}
+```
+
 続きのページ（`q=開拓者&cursor=20&counts=0`。本番）
 
 ```json
-{ "counts": null, "related": null, "tiers": null, "cursor": "40", "has_more": true, "hits": ["…20 件…"] }
+{ "counts": null, "capped": null, "related": null, "tiers": null, "cursor": "40", "has_more": true, "hits": ["…20 件…"] }
 ```
 
 関連語タブ（`q=天音かなた&tab=related`。本番）
@@ -369,7 +386,8 @@ GET /api/members
 | 関数 | 呼ぶ API | 呼ぶ場面 |
 |---|---|---|
 | `searchApi(params, {cursor, limit, counts})` | API-01 | 検索（counts あり）、タブ・語のチップ・さらに読み込む（counts=0） |
-| `withCounts(page, prev)` | なし | counts=0 のページに、前の件数・関連語・tier を合わせる |
+| `withCounts(page, prev)` | なし | counts=0 のページに、前の件数・`capped`・関連語・tier を合わせる |
+| `countText(res, tab)` | なし | 件数の表示。`capped` に入っていれば + を付け、0 なら出さない（ISS-23） |
 | `contextApi(videoId, ms)` | API-02 | 「前後の発言」を開いたとき |
 | `statsApi()` | API-03 | ページを開いたとき（「このサイトについて」に表示） |
 | `membersApi()` | API-04 | 「ホロメンから探す」を初めて開いたとき（1 回だけ） |

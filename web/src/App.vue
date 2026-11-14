@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
+  countText,
   type Hit,
   type Member,
   searchApi,
@@ -125,13 +126,15 @@ async function runSearch(fresh = true) {
       selectTab('match', true)
       return
     }
+    // 件数を上限で止めたとき、一致 の 0 は新しい 1 万件の中に無いだけなので、ほかのタブへは移らない
+    const exact = !res.capped.includes('match')
     // 名前そのものの発言が無く呼び名だけで話されている人（星街すいせい など）は関連語タブを開く
-    if (params.tab === 'match' && res.counts.match === 0 && res.counts.related > 0) {
+    if (exact && params.tab === 'match' && res.counts.match === 0 && res.counts.related > 0) {
       selectTab('related', true)
       return
     }
     // スパチャ読みの名前にしか出てこない語（リスナーの名前など）はそのタブを開く
-    if (params.tab === 'match' && res.counts.match + res.counts.maybe === 0 && res.counts.readout > 0) {
+    if (exact && params.tab === 'match' && res.counts.match + res.counts.maybe === 0 && res.counts.readout > 0) {
       selectTab('readout', true)
       return
     }
@@ -296,6 +299,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
           ref="form"
           v-model="params"
           :counts="response?.counts ?? null"
+          :capped="response?.capped ?? []"
           @search="submit"
           @member="onMember"
           @tab="selectTab"
@@ -318,15 +322,19 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
         @click="selectTab(t.id)"
       >
         {{ t.label }}
-        <span v-if="response" class="count">{{ response.counts[t.id].toLocaleString() }}</span>
+        <span v-if="response && countText(response, t.id)" class="count">{{ countText(response, t.id) }}</span>
       </button>
       <button v-if="!isSubtitle" type="button" class="back" @click="selectTab('match')">字幕の結果に戻る</button>
     </nav>
     <p v-if="view !== 'fav' && response && otherTabs.length" class="others">
       <span>ほかの結果:</span>
       <button v-for="t in otherTabs" :key="t.id" type="button" @click="selectTab(t.id)">
-        {{ t.label }} {{ response.counts[t.id].toLocaleString() }}
+        {{ t.label }} {{ countText(response, t.id) }}
       </button>
+    </p>
+    <!-- 1 万件は search.COUNT_LIMIT（件数を数える上限。ISS-23） -->
+    <p v-if="view !== 'fav' && response?.capped.length" class="capped-note">
+      + の付いた件数は、多いため新しい 1 万件の中で数えたものです
     </p>
     <!-- v-else にすると、ほかの結果が無いときや断られたとき（0 件・2 文字の完全一致）にお気に入りの見出しが出てしまう -->
     <div v-if="view === 'fav'" class="fav-head">
@@ -656,6 +664,12 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
   gap: 4px 10px;
   margin: -4px 0 10px;
   font-size: 13px;
+  color: var(--text-muted);
+}
+
+.capped-note {
+  margin: -4px 0 10px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 

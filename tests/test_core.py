@@ -261,6 +261,37 @@ def test_fuzzy_candidates_rank_below_and_keep_raw(conn, converter):
     assert count_tiers(conn, terms) == {0: 1, 1: 1, 2: 0, 3: 0, 4: 1, 5: 0, 8: 0}
 
 
+def test_counts_stop_at_the_limit(conn, converter):
+    """件数は番号順（build は新しい順に振る）に limit 件まで数えて止める。届かなければ上限なしと同じ（ISS-23）。"""
+    for q in ("つり", "開拓者"):  # 2 文字の語（語単位の読み索引から読む）と 3 文字の語
+        terms = parse_query(q, converter)
+        full = count_tiers(conn, terms)
+        assert count_tiers(conn, terms, limit=sum(full.values()) + 1) == full
+        assert sum(count_tiers(conn, terms, limit=1).values()) == 1
+    # つり は番号順に 釣り×3（読み）→ 釣り堀（読み(部分)）。3 件で止めると 釣り堀 は数えない
+    terms = parse_query("つり", converter)
+    assert count_tiers(conn, terms) == {0: 0, 1: 0, 2: 0, 3: 3, 4: 0, 5: 1, 8: 0}
+    assert count_tiers(conn, terms, limit=3) == {0: 0, 1: 0, 2: 0, 3: 3, 4: 0, 5: 0, 8: 0}
+
+
+def test_counts_read_indexes_row_by_row(conn, converter):
+    """件数を上限で止めても、索引の一致を一時表に全部読む処理が残ると読む行は減らない（ISS-23）。
+
+    読みの語の判定は発言ごとに索引を 1 行引き（相関サブクエリ）、2 文字の語 1 つは索引から順に読む。
+    一時表（LIST SUBQUERY）を作るのは、2 文字の語を含む複数の語のときだけ。
+    """
+    from azkims.search import _matching_sql
+
+    def plan(q):
+        sql, params = _matching_sql(parse_query(q, converter), None, None, None)
+        return " / ".join(r[3] for r in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params))
+
+    for q in ("開拓者", "つり"):
+        assert "LIST SUBQUERY" not in plan(q), plan(q)
+        assert "CORRELATED SCALAR SUBQUERY" in plan(q), plan(q)
+    assert "LIST SUBQUERY" in plan("開拓者 つり")
+
+
 def test_and_query_uses_weakest_tier(conn, converter):
     hits = search(conn, parse_query("ホロドリ 釣り", converter), tab="all")
     assert [h.label for h in hits] == ["原文", "補正", "候補"]

@@ -35,6 +35,7 @@ from azkims.dictionary import load_dictionary
 from azkims.reading import ReadingConverter
 from azkims.related import load_related
 from azkims.search import (
+    COUNT_LIMIT,
     RAW_SQL,
     SORTS,
     TIER_LABELS,
@@ -153,10 +154,18 @@ class SearchService:
                 terms = parse_query(query, self.converter, exact=exact)
             rq = None if exact else related_query(terms, self.related)
             with closing(self._connect()) as conn:
-                counts = tiers = related = None
+                counts = tiers = related = capped = None
                 if with_counts:
-                    tiers = count_tiers(conn, terms, **filters)
-                    ts_total = search_timestamps(conn, terms, limit=0, **filters)[1]
+                    # 件数は上限まで数えて止める。止めたものは capped に入れ、画面は「以上」の意味で + を付ける（ISS-23）
+                    tiers = count_tiers(conn, terms, limit=COUNT_LIMIT, **filters)
+                    ts_total = search_timestamps(
+                        conn, terms, limit=0, count_limit=COUNT_LIMIT, **filters
+                    )[1]
+                    capped = (
+                        ["match", "maybe", "readout"] if sum(tiers.values()) >= COUNT_LIMIT else []
+                    )
+                    if ts_total >= COUNT_LIMIT:
+                        capped.append("ts")
                     related_count = related_extra = ts_extra = 0
                     word_counts: list[tuple[str, int]] = []
                     if rq:
@@ -220,6 +229,7 @@ class SearchService:
             "terms": [asdict(t) for t in terms],
             "related": related,
             "counts": counts,
+            "capped": capped,
             "tiers": tiers and {TIER_LABELS[k]: v for k, v in tiers.items()},
             "tab": tab,
             "limit": limit,

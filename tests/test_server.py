@@ -375,6 +375,54 @@ def test_newest_first_by_index_order(tmp_path):
     assert pages() == slow == [("new", 1000), ("new", 3000), ("old", 5000), ("old", 7000)]
 
 
+def test_counts_stop_at_the_limit(tmp_path, monkeypatch):
+    """件数は新しい順に上限まで数えて止め、止めた件数を capped で知らせる（ISS-23。画面は + を付ける）。"""
+    from azkims import server
+
+    cfg = Config(
+        channel_url="",
+        data_dir=tmp_path,
+        output_dir=tmp_path,
+        dictionary_dir=PROJECT_ROOT / "config" / "dictionary",
+    )
+    conn = db.connect(cfg.db_path)
+    conn.execute(
+        "INSERT INTO streams (video_id, title, upload_date, caption_status) "
+        "VALUES ('new', '雑談', '2026-10-14', 'ok'), ('old', '雑談', '2026-10-01', 'ok')"
+    )
+    i = 0
+    for vid in ("new", "old"):  # build と同じく新しい配信から番号を振る
+        for n in range(3):
+            i += 1
+            text = f"開拓者のみんな{n}"
+            db.insert_utterance(
+                conn, vid, i * 1000, i * 1000 + 500, text, text, "", [], None, [], []
+            )
+    for sec in (10, 20, 30):
+        db.insert_ts_entry(conn, "new", sec, "開拓者に感謝", [], False, "", [])
+    conn.execute("INSERT INTO utterances_fts(utterances_fts) VALUES ('rebuild')")
+    db.set_meta(conn, "utterance_order", "upload_date DESC, video_id, start_ms")
+    conn.commit()
+    conn.close()
+    service = SearchService(cfg)
+
+    exact = service.search({"q": "開拓者"})
+    assert exact["counts"]["match"] == 6 and exact["counts"]["ts"] == 3
+    assert exact["capped"] == []
+
+    monkeypatch.setattr(server, "COUNT_LIMIT", 4)
+    res = service.search({"q": "開拓者"})
+    assert res["counts"]["match"] == 4 and res["counts"]["ts"] == 3
+    assert res["capped"] == ["match", "maybe", "readout"]
+    # 結果は上限と関係なく新しい順に取れる
+    assert [h["video_id"] for h in res["hits"]] == ["new"] * 3 + ["old"] * 3
+
+    monkeypatch.setattr(server, "COUNT_LIMIT", 2)
+    res = service.search({"q": "開拓者"})
+    assert res["counts"]["ts"] == 2 and "ts" in res["capped"]
+    assert service.search({"q": "開拓者", "counts": "0"})["capped"] is None
+
+
 def test_counts_without_streams_join(service):
     """外した配信の発言が無い DB（build が作るもの）では、配信と結合せずに数えても件数は同じ。"""
     before = service.search({"q": "かいたくしゃ"})["counts"]

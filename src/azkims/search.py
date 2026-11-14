@@ -32,6 +32,9 @@ MAX_TERMS = 5
 # 49,353 行のうち 3 行（2026-11-14、588 配信）。長い語は全文検索の照合が重く、手元でも 1,500 文字で 1 回 1.6 秒、
 # 3,000 文字で 7 秒かかった（普通の検索は 0.1〜0.3 秒）。誰でも API を呼べるので断る（ISS-18）
 MAX_QUERY_CHARS = 100
+# 公開側（API）が件数を数える上限。一致した発言を新しい順にこれだけ数えて止め、画面はその件数に + を付ける
+# （2026-11-14、ISS-23、霧島リンカさんの判断）。以前はよく出る語（なんか 56,556 件）でも件数のために一致を全部読んでいた
+COUNT_LIMIT = 10_000
 TRIGRAM = 3
 # 字幕の開始時刻は発話よりわずかに遅れがちなので、少し前から再生する
 PLAYBACK_LEAD_SEC = 2
@@ -354,6 +357,24 @@ def _use_match(terms: list[SearchTerm]) -> bool:
     return all(_fts_arms(t, _SURFACE_COLS) and not 0 < len(t.reading) < TRIGRAM for t in terms)
 
 
+def _words_only(t: SearchTerm) -> bool:
+    """語単位の読み索引（reading_words_fts）でしか引けない語。表記も読みも 2 文字（ある、いや）。"""
+    return not _fts_arms(t, _SURFACE_COLS) and 0 < len(t.reading) < TRIGRAM
+
+
+def _driver(terms: list[SearchTerm]) -> str | None:
+    """一致を発言の番号順に 1 行ずつ出す索引。LIMIT を付けると、一致を全部読まずにそこで止まる。
+
+    全部の語を utterances_fts の MATCH 1 回で引けるときと、語が 1 つで語単位の読み索引だけで引けるとき。
+    それ以外（2 文字の語を含む複数の語）は、語ごとの索引の一致を一時表に全部読んでから突き合わせる。
+    """
+    if _use_match(terms):
+        return "utterances_fts"
+    if len(terms) == 1 and _words_only(terms[0]):
+        return "reading_words_fts"
+    return None
+
+
 # meta のこの値が "1" なら、発言は外していない配信のものだけ（pipeline.build が書き、reclassify が消す）
 INCLUDED_ONLY = "included_only"
 
@@ -386,16 +407,22 @@ def _matching_sql(
     where: list[str] = ["s.excluded_reason IS NULL"] if streams else ["1"]
 
     surface_cols = _SURFACE_COLS
-    use_match = _use_match(terms)
+    driver = _driver(terms)
+    use_match = driver == "utterances_fts"
     conditions = [
         _index_condition(t, "u.id", "utterances_fts", surface_cols, "reading_words_fts")
         for t in terms
     ]
-    use_index = not use_match and all(conditions)
+    use_index = driver is None and all(conditions)
     if use_match:
         expr = ["(" + " OR ".join(_fts_arms(t, surface_cols)) + ")" for t in terms]
         where.append("utterances_fts MATCH ?")
         params.append(" AND ".join(expr))
+    elif driver:
+        # 2 文字の語 1 つ（ある、いや）は語単位の読み索引から順に読む。以前は IN (SELECT ...) で一致を一時表に
+        # 全部読んでいて（ある 39,833 行）、件数の上限や LIMIT を付けても止まらなかった（ISS-23）
+        where.append(f"{driver} MATCH ?")
+        params.append(_phrase(terms[0].reading) + " *")
     elif use_index:
         for sql, values in conditions:
             where.append(sql)
@@ -420,9 +447,11 @@ def _matching_sql(
     for t in terms:
         word_case = ""
         if t.reading:
+            # 発言ごとに索引を 1 行だけ引く。IN (SELECT ...) だと、最初に要った時点で一致を全部一時表に読み
+            # （ありがとう 22,894 行）、件数を上限で止めてもここで読む分が残っていた（ISS-23）
             word_case = (
-                "WHEN u.id IN (SELECT rowid FROM reading_words_fts WHERE reading_words_fts MATCH ?) "
-                f"THEN {TIER_READING_WORD} "
+                "WHEN EXISTS (SELECT 1 FROM reading_words_fts WHERE reading_words_fts MATCH ? "
+                f"AND reading_words_fts.rowid = u.id) THEN {TIER_READING_WORD} "
             )
         # 名前の連続を除いた残りに語が無ければ スパチャ読み。大半の発言は text_kept が NULL で素通りする
         kept = "u.text_kept IS NOT NULL AND instr(lower(u.text_kept), ?) = 0"
@@ -449,11 +478,12 @@ def _matching_sql(
         where.append(f"({tier_sql}) BETWEEN ? AND ?")
         params += [*tier_params, *tier_range]
     rank_sql = "bm25(utterances_fts)" if use_match else "length(u.text)"
-    source = (
-        "utterances u"
-        if use_index
-        else "utterances_fts JOIN utterances u ON u.id = utterances_fts.rowid"
-    )
+    if use_index:
+        source = "utterances u"
+    else:
+        # LIKE で探すとき（どの索引でも引けない語。parse_query が断るので今は通らない）も utterances_fts から読む
+        fts = driver or "utterances_fts"
+        source = f"{fts} JOIN utterances u ON u.id = {fts}.rowid"
 
     stream_cols = "s.title, s.upload_date" if streams else "NULL AS title, NULL AS upload_date"
     join = "JOIN streams s ON s.video_id = u.video_id" if streams else ""
@@ -480,11 +510,21 @@ def count_tiers(
     date_from: str | None = None,
     date_to: str | None = None,
     use_reading: bool = True,
+    limit: int | None = None,
 ) -> dict[int, int]:
+    """tier ごとの件数。
+
+    limit を渡すと、一致した発言を番号順（build が新しい順に振る）に limit 件まで数えて止める。合計が limit なら、
+    一致は limit 件以上ある（件数はその limit 件の中のもの）。一致を全部読まないため（ISS-23）。
+    """
+    terms = _prepare(terms, use_reading)
     streams = bool(title or date_from or date_to) or not _included_only(conn)
-    inner, params = _matching_sql(
-        _prepare(terms, use_reading), title, date_from, date_to, streams=streams
-    )
+    inner, params = _matching_sql(terms, title, date_from, date_to, streams=streams)
+    if limit is not None:
+        driver = _driver(terms)
+        # 索引の番号で並べると、索引が番号順に出すので並べ替えずに limit 件で止まる（search と同じ）
+        inner += f" ORDER BY {driver}.rowid LIMIT ?" if driver else " LIMIT ?"
+        params = [*params, limit]
     counts = dict.fromkeys(TIER_LABELS, 0)
     counts.update(
         conn.execute(f"SELECT tier, COUNT(*) FROM ({inner}) GROUP BY tier", params).fetchall()
@@ -523,14 +563,15 @@ def search(
         order = f"tier, COALESCE(fuzzy_distance, 99), {by_sort}"
 
     lo, hi = TABS[tab]
-    if order == UTTERANCE_ORDER and _use_match(terms) and _ordered_ids(conn):
+    driver = _driver(_prepare(terms, use_reading))
+    if order == UTTERANCE_ORDER and driver and _ordered_ids(conn):
         # 発言の番号順がそのまま新しい順。索引の番号で並べると、一致を全部読まずに limit 件で止まる
-        # （u.id や外側の列で並べると止まらない。DESIGN.md 10.5）
+        # （u.id や外側の列で並べると止まらない。DESIGN.md 10.5）。2 文字の語 1 つも同じ（ISS-23）
         inner, params = _matching_sql(
             _prepare(terms, use_reading), title, date_from, date_to, tier_range=(lo, hi)
         )
         rows = conn.execute(
-            f"{inner} ORDER BY utterances_fts.rowid LIMIT ? OFFSET ?", [*params, limit, offset]
+            f"{inner} ORDER BY {driver}.rowid LIMIT ? OFFSET ?", [*params, limit, offset]
         ).fetchall()
     else:
         rows = conn.execute(
@@ -606,6 +647,7 @@ def search_timestamps(
     offset: int = 0,
     use_reading: bool = True,
     count: bool = True,
+    count_limit: int | None = None,
     sort: str = "new",
 ) -> tuple[list[TimestampHit], int | None]:
     """人が書いたタイムスタンプコメントを検索する。(hits, 総件数) を返す。
@@ -613,6 +655,7 @@ def search_timestamps(
     表記一致（tier 0）→ 語単位の読み一致（tier 3）→ 部分的な読み一致（tier 5）の順。同じ tier の中は sort の順
     （古い順のときだけ配信日の古い順。2026-11-11、ISS-09。関連度順は画面から外したので新しい順と同じ）。
     どちらも一致をすべて読むので、要らない方は省く: count=False なら総件数は None、limit=0 なら hits は空。
+    count_limit を渡すと、総件数は count_limit 件まで数えて止める（count_tiers と同じ。ISS-23）。
     """
     order = _ts_order(sort, "upload_date", "sec")
     terms = _prepare(terms, use_reading)
@@ -639,25 +682,34 @@ def search_timestamps(
         case = f"CASE WHEN instr(lower(e.text), ?) > 0 THEN {TIER_RAW} "
         tier_params.append(t.surface.lower())
         if t.reading:
+            # 行ごとに索引を 1 行だけ引く（_matching_sql の読みの語と同じ。ISS-23）
             case += (
-                "WHEN e.id IN (SELECT rowid FROM ts_words_fts WHERE ts_words_fts MATCH ?) "
-                f"THEN {TIER_READING_WORD} "
+                "WHEN EXISTS (SELECT 1 FROM ts_words_fts WHERE ts_words_fts MATCH ? "
+                f"AND ts_words_fts.rowid = e.id) THEN {TIER_READING_WORD} "
             )
             tier_params.append(_phrase(t.reading))
         tier_exprs.append(case + f"ELSE {TIER_READING_PART} END")
     tier_sql = tier_exprs[0] if len(tier_exprs) == 1 else f"max({', '.join(tier_exprs)})"
 
-    inner = f"""
-        SELECT e.id, e.video_id, s.title, s.upload_date, e.sec, e.text, e.quotes,
-               {tier_sql} AS tier
+    rows_sql = f"""
         FROM {"ts_entries e" if use_index else "ts_fts JOIN ts_entries e ON e.id = ts_fts.rowid"}
         JOIN streams s ON s.video_id = e.video_id
         WHERE {" AND ".join(where)}
     """
+    inner = f"""
+        SELECT e.id, e.video_id, s.title, s.upload_date, e.sec, e.text, e.quotes,
+               {tier_sql} AS tier
+        {rows_sql}
+    """
     all_params = [*tier_params, *params]
-    total = (
-        conn.execute(f"SELECT COUNT(*) FROM ({inner})", all_params).fetchone()[0] if count else None
-    )
+    total = None
+    if count:
+        # 件数には tier が要らないので、tier を決める式を通さずに数える
+        capped = " LIMIT ?" if count_limit is not None else ""
+        extra = [count_limit] if count_limit is not None else []
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM (SELECT 1 {rows_sql}{capped})", [*params, *extra]
+        ).fetchone()[0]
     rows = (
         conn.execute(
             f"SELECT * FROM ({inner}) ORDER BY tier, {order} LIMIT ? OFFSET ?",

@@ -71,3 +71,13 @@ def test_search_timestamps_surface_and_reading(conn):
     assert hits[0].url == "https://www.youtube.com/watch?v=v1&t=216s"
     hits, _ = search_timestamps(conn, parse_query("じおげっさー", converter))
     assert [(h.text, h.label) for h in hits] == [("GeoGuessrのUIが変わっている", "読み")]
+
+
+def test_timestamp_count_stops_at_the_limit(conn):
+    """総件数は count_limit 件まで数えて止める。届かなければ上限なしと同じ（ISS-23）。"""
+    conn, converter = conn
+    terms = parse_query("かわ", converter)  # かわいい・変わっている
+    hits, total = search_timestamps(conn, terms)
+    assert total == 2 and len(hits) == 2
+    assert search_timestamps(conn, terms, limit=0, count_limit=1)[1] == 1
+    assert search_timestamps(conn, terms, limit=0, count_limit=3)[1] == 2
