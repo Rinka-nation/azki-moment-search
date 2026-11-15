@@ -6,7 +6,7 @@ azkims serve は 127.0.0.1 でだけ待ち受ける。公開側は同じハン�
     GET /api/search?q=...&tab=match|related|maybe|readout|ts&word=&title=&from=&to=&sort=new|old|relevance&cursor=&limit=&counts=0
     GET /api/context?video_id=...&ms=...      前後の発言
     GET /api/stats                             データの概要
-    GET /api/members                           ホロメンの推しマークと検索に使う呼び名
+    GET /api/members                           ホロメンの推しマークと検索に使う呼び名、期生の並び
     それ以外                                   web/dist の静的ファイル（ビルド済みの画面）
 
 手元の serve だけ（公開側には無い。2026-11-12 霧島リンカさん。manualfix）:
@@ -268,9 +268,11 @@ class SearchService:
         }
 
     def members(self) -> dict:
-        """「ホロメンから探す」の一覧（build が meta に保存したもの。1 行読むだけ）。"""
+        """「ホロメンから探す」の一覧と期生の並び（build が meta に保存したもの。1 行読むだけ）。"""
         with closing(self._connect()) as conn:
-            return {"members": json.loads(db.get_meta(conn, "members") or "[]")}
+            saved = json.loads(db.get_meta(conn, "members") or "[]")
+        # 2026-11-15 より前の build は一覧だけを保存していた（期生の並びが無い）
+        return saved if isinstance(saved, dict) else {"members": saved, "groups": []}
 
     def stats(self) -> dict:
         with closing(self._connect()) as conn:

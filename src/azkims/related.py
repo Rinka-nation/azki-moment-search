@@ -8,6 +8,8 @@
 ユニットは、ユニット名かメンバーのどれかが話題の配信。
 
 語の一致は build のときに調べて related_hits / related_ts_hits に入れておく（検索は表を引くだけ）。
+
+related/member_list.toml は画面の「ホロメンから探す」の期生の並びと、一覧に出す呼び名（member_list）。
 """
 
 from __future__ import annotations
@@ -39,12 +41,23 @@ class Tag:
     names: tuple[str, ...]  # 名前・呼び名。これで検索するとタグになる
     words: tuple[RelatedWord, ...]
     members: tuple[str, ...] = ()  # ユニットのメンバー
+    nickname: str = ""  # 「ホロメンから探す」に出す呼び名（member_list.toml）。無ければ字幕にいちばん多く出る呼び名
+
+
+@dataclass(frozen=True)
+class Group:
+    """「ホロメンから探す」の 1 行（期生）。members はホロメンの name。"""
+
+    name: str
+    members: tuple[str, ...]
 
 
 class Related:
-    def __init__(self, tags: list[Tag]):
+    def __init__(self, tags: list[Tag], groups: list[Group] | None = None):
         self.tags = {t.name: t for t in tags}
-        self._by_name = {_key(n): t for t in tags for n in t.names}
+        self.groups = groups or []
+        # 一覧に出す呼び名（ぐらちゃん）でもタグを引けるようにする。字幕の中では探さない
+        self._by_name = {_key(n): t for t in tags for n in (*t.names, t.nickname) if n}
 
     def tag_of(self, surface: str) -> Tag | None:
         return self._by_name.get(_key(surface))
@@ -88,11 +101,15 @@ def _words(entry: dict, strong: bool) -> list[RelatedWord]:
 def load_related(directory: Path, dictionary: Dictionary) -> Related:
     members: list[dict] = []
     units: list[dict] = []
+    groups: list[dict] = []  # 「ホロメンから探す」の期生（member_list.toml）
+    display: dict[str, str] = {}  # ホロメン → 一覧に出す呼び名（member_list.toml）
     for path in sorted((directory / RELATED_DIR).glob("*.toml")):
         with open(path, "rb") as f:
             raw = tomllib.load(f)
         members += raw.get("member", [])
         units += raw.get("unit", [])
+        groups += raw.get("group", [])
+        display |= raw.get("nickname", {})
 
     names: dict[str, list[str]] = {}
     words: dict[str, list[RelatedWord]] = {}
@@ -114,8 +131,21 @@ def load_related(directory: Path, dictionary: Dictionary) -> Related:
             elif member != "AZKi":
                 raise DictionaryError(f"related: unknown member {member!r} in {u['name']!r}")
         tags.append(Tag(u["name"], (u["name"],), tuple(own), tuple(u["members"])))
-    tags += [Tag(n, tuple(names[n]), tuple(words[n])) for n in words]
-    return Related(tags)
+    for g in groups:
+        for member in g["members"]:
+            if member not in words:
+                raise DictionaryError(f"related: unknown member {member!r} in group {g['name']!r}")
+    owner = {_key(n): m for m, ns in names.items() for n in ns} | {
+        _key(u["name"]): u["name"] for u in units
+    }
+    for member, nickname in display.items():
+        if member not in words:
+            raise DictionaryError(f"related: unknown member {member!r} in [nickname]")
+        # 他の人・ユニットの名前を一覧の呼び名にすると、押したときに別の人の関連語タブになる
+        if owner.get(_key(nickname), member) != member:
+            raise DictionaryError(f"related: nickname {nickname!r} of {member!r} is another name")
+    tags += [Tag(n, tuple(names[n]), tuple(words[n]), nickname=display.get(n, "")) for n in words]
+    return Related(tags, [Group(g["name"], tuple(g["members"])) for g in groups])
 
 
 def _same_kind(c: str, edge: str) -> bool:
@@ -210,19 +240,25 @@ def build_index(
     return len(utt_rows), len(ts_rows)
 
 
-def member_list(conn: sqlite3.Connection, related: Related, marks: dict[str, str]) -> list[dict]:
-    """画面の「ホロメンから探す」の一覧。推しマークの表の順（期生順）、無い人はその後ろ。
+OTHER_GROUP = "その他"
 
-    nickname は名前・呼び名のうち AZKi の字幕にいちばん多く出るもの（related_hits の件数）。
-    これで検索すると関連語タブが出る。ユニットは載せない（ホロメン単体だけ）。
-    字幕に 1 回も出ない人も載せ、nickname は呼び名があればその最初のもの（2026-11-13 霧島リンカさん。
-    2026-11-10 の「字幕に出ない人は載せない」を変えた。デビューしたばかりの人を探せるように）。
+
+def member_list(conn: sqlite3.Connection, related: Related, marks: dict[str, str]) -> dict:
+    """画面の「ホロメンから探す」の一覧。{"members": [...], "groups": [{"name", "members"}, ...]}。
+
+    groups は期生ごとの並び（member_list.toml。2026-11-15 霧島リンカさん）で、中身はホロメンの name。
+    白上フブキのように 2 つの期生に入る人もいるので、members は 1 人 1 件にして groups から名前で引く。
+    members の順は groups の順。どの期生にも入れていない人は、最後の「その他」に名前の順で入れる。
+
+    nickname は member_list.toml の呼び名があればそれ（ぐらちゃん）、無ければ名前・呼び名のうち
+    AZKi の字幕にいちばん多く出るもの（related_hits の件数）。これで検索すると関連語タブが出る。
+    ユニットは載せない（ホロメン単体だけ）。字幕に 1 回も出ない人も載せ、nickname は呼び名があれば
+    その最初のもの（2026-11-13 霧島リンカさん。デビューしたばかりの人を探せるように）。
     """
-    order = {name: i for i, name in enumerate(dict.fromkeys(marks.values()))}
     mark_of: dict[str, str] = {}
     for mark, name in marks.items():
         mark_of.setdefault(name, mark)
-    out = []
+    by_name: dict[str, dict] = {}
     for tag in related.tags.values():
         if tag.members:  # ユニットは載せない
             continue
@@ -233,17 +269,22 @@ def member_list(conn: sqlite3.Connection, related: Related, marks: dict[str, str
                 (tag.name, *tag.names),
             ).fetchall()
         )
-        if counts:
+        if tag.nickname:
+            nickname = tag.nickname
+        elif counts:
             nickname = max(tag.names, key=lambda n: (counts.get(n, 0), -tag.names.index(n)))
         else:
             nickname = tag.names[1] if len(tag.names) > 1 else tag.names[0]
-        out.append(
-            {
-                "name": tag.name,
-                "mark": mark_of.get(tag.name, ""),
-                "nickname": nickname,
-                "count": sum(counts.values()),
-            }
-        )
-    out.sort(key=lambda m: (order.get(m["name"], len(order)), m["name"]))
-    return out
+        by_name[tag.name] = {
+            "name": tag.name,
+            "mark": mark_of.get(tag.name, ""),
+            "nickname": nickname,
+            "count": sum(counts.values()),
+        }
+    groups = [{"name": g.name, "members": list(g.members)} for g in related.groups]
+    placed = {name for g in groups for name in g["members"]}
+    rest = sorted(name for name in by_name if name not in placed)
+    if rest:
+        groups.append({"name": OTHER_GROUP, "members": rest})
+    order = dict.fromkeys(name for g in groups for name in g["members"])
+    return {"members": [by_name[name] for name in order], "groups": groups}

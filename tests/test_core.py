@@ -703,6 +703,39 @@ def test_related_data_loads_with_nicknames():
     assert "Star Flower" not in rel.tags
 
 
+def test_member_list_config_rejects_unknown_names(tmp_path):
+    # UT-137: member_list.toml（期生の並び・一覧の呼び名）の書き間違いは読み込みで止める。
+    # 一覧の呼び名が他の人の呼び名だと、押したときに別の人の関連語タブが出てしまう
+    dictionary = Dictionary(
+        [
+            Term("かなたん", "かなたん", category="nickname", group="天音かなた"),
+            Term("ぺこちゃん", "ぺこちゃん", category="nickname", group="兎田ぺこら"),
+        ]
+    )
+    members = '[[member]]\nname = "天音かなた"\n\n[[member]]\nname = "兎田ぺこら"\n'
+    (tmp_path / "related").mkdir()
+
+    def load(extra: str):
+        (tmp_path / "related" / "hololive.toml").write_text(members + extra, encoding="utf-8")
+        return related.load_related(tmp_path, dictionary)
+
+    rel = load(
+        '\n[[group]]\nname = "4期生"\nmembers = ["天音かなた"]\n'
+        '\n[nickname]\n"天音かなた" = "かなたそ"\n'
+    )
+    assert rel.groups == [related.Group("4期生", ("天音かなた",))]
+    assert rel.tag_of("かなたそ").name == "天音かなた"
+    assert rel.tag_of("かなたん").name == "天音かなた"  # 元の呼び名もそのまま
+    for bad in (
+        '[[group]]\nname = "3期生"\nmembers = ["兎田ぺこーら"]\n',  # 名前の書き間違い
+        '[[group]]\nname = "x"\nmembers = ["かなけん"]\n',  # ユニットは載せない
+        '[nickname]\n"天音かなだ" = "かなたそ"\n',
+        '[nickname]\n"天音かなた" = "ぺこちゃん"\n',  # 他の人の呼び名
+    ):
+        with pytest.raises(DictionaryError):
+            load("\n" + bad)
+
+
 def test_unit_name_is_written_as_the_search_normalizes_it():
     # 正式は アソビ★まわり隊！ だが、検索の語は半角の ! に正規化されるので辞書も半角にする（2026-11-13）
     dictionary = load_dictionary(PROJECT_ROOT / "config" / "dictionary")

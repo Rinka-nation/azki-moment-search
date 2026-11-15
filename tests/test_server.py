@@ -441,7 +441,12 @@ def test_counts_without_streams_join(service):
     conn.close()
 
 
-def test_member_list_picks_the_most_used_name(tmp_path):
+def _member_service(tmp_path, texts: list[str], marks: dict[str, str] | None = None):
+    """本物の辞書（related/member_list.toml を含む）で一覧を作り、meta に入れたサービス。"""
+    import json
+
+    from azkims.oshi import load_oshi_marks
+
     cfg = Config(
         channel_url="",
         data_dir=tmp_path,
@@ -453,23 +458,34 @@ def test_member_list_picks_the_most_used_name(tmp_path):
         "INSERT INTO streams (video_id, title, upload_date, caption_status) "
         "VALUES ('v1', '雑談', '2026-10-14', 'ok')"
     )
-    for i, text in enumerate(
-        ["かなたん来た", "かなたんと話した", "天音かなたの話", "ぺこちゃん", "かなけんの拠点"]
-    ):  # かなけん はユニット
+    for i, text in enumerate(texts):
         db.insert_utterance(conn, "v1", i * 1000, i * 1000 + 500, text, text, "", [], None, [], [])
+    conn.execute("INSERT INTO utterances_fts(utterances_fts) VALUES ('rebuild')")
     service = SearchService(cfg)
     related.build_index(conn, service.related)
-    marks = {"👯": "兎田ぺこら", "💫": "天音かなた"}
+    if marks is None:  # build と同じく、表示用は異体字セレクタを残した推しマーク
+        marks = load_oshi_marks(PROJECT_ROOT / "config" / "oshi_marks.toml", keep_variation=True)
     members = related.member_list(conn, service.related, marks)
-    db.set_meta(conn, "members", __import__("json").dumps(members, ensure_ascii=False))
+    db.set_meta(conn, "members", json.dumps(members, ensure_ascii=False))
     conn.commit()
     conn.close()
+    return service
 
-    got = service.members()["members"]
-    assert [m["name"] for m in got][:2] == ["兎田ぺこら", "天音かなた"]  # 推しマークの表の順
-    assert got[1] == {"name": "天音かなた", "mark": "💫", "nickname": "かなたん", "count": 3}
-    assert got[0]["nickname"] == "ぺこちゃん"
-    by_name = {m["name"]: m for m in got}
+
+def test_member_list_picks_the_most_used_name(tmp_path):
+    service = _member_service(
+        tmp_path,
+        ["かなたん来た", "かなたんと話した", "天音かなたの話", "ぺこちゃん", "かなけんの拠点"],
+        {"👯": "兎田ぺこら", "💫": "天音かなた"},
+    )  # かなけん はユニット
+    by_name = {m["name"]: m for m in service.members()["members"]}
+    assert by_name["天音かなた"] == {
+        "name": "天音かなた",
+        "mark": "💫",
+        "nickname": "かなたん",
+        "count": 3,
+    }
+    assert by_name["兎田ぺこら"]["nickname"] == "ぺこちゃん"
     assert "かなけん" not in by_name  # ユニットは載せない（2026-11-13）
     # 字幕に出ない人も載せ、呼び名があればそれで探す（2026-11-13）
     assert by_name["熱千めら"] == {
@@ -480,6 +496,66 @@ def test_member_list_picks_the_most_used_name(tmp_path):
     }
     # その呼び名で検索すると関連語タブが出る
     assert service.search({"q": "かなたん", "tab": "related"})["related"]["tag"] == "天音かなた"
+
+
+def test_member_list_groups_by_generation(tmp_path):
+    # UT-135: 期生ごとに並べる（2026-11-15 霧島リンカさん。並びは非公式 wiki のメンバー一覧）。
+    # 卒業した人も元の期生に置き、潤羽るしあ・魔乃アロエは載せない。白上フブキは 1期生とゲーマーズの両方
+    got = _member_service(tmp_path, []).members()
+    groups = {g["name"]: g["members"] for g in got["groups"]}
+    assert list(groups)[:5] == ["0期生", "1期生", "2期生", "ゲーマーズ", "3期生"]
+    assert list(groups)[-1] == "アソビ★まわり隊！"
+    assert related.OTHER_GROUP not in groups  # どの期生にも入っていない人はいない
+    assert groups["0期生"] == [
+        "ときのそら",
+        "ロボ子さん",
+        "さくらみこ",
+        "星街すいせい",
+    ]  # AZKi は載せない
+    assert groups["2期生"] == ["湊あくあ", "紫咲シオン", "百鬼あやめ", "癒月ちょこ", "大空スバル"]
+    assert groups["4期生"][:2] == ["天音かなた", "桐生ココ"]
+    assert "夜空メル" in groups["1期生"] and "火威青" in groups["ReGLOSS"]
+    assert "Gawr Gura" in groups["Myth"]
+    assert {"Tsukumo Sana", "Ceres Fauna", "Nanashi Mumei"} <= set(groups["Promise"])
+    assert "白上フブキ" in groups["1期生"] and "白上フブキ" in groups["ゲーマーズ"]
+    names = [m["name"] for m in got["members"]]
+    assert len(names) == len(set(names)) == 77  # 一覧は 1 人 1 件
+    assert names == list(dict.fromkeys(n for g in got["groups"] for n in g["members"]))
+    assert not {"潤羽るしあ", "魔乃アロエ"} & set(names)
+    # 画面は列の数をいちばん多い期生に揃えて 1 行に並べる。スマホで 1 行に収まるのは 6 人まで
+    assert max(len(m) for m in groups.values()) <= 6
+
+
+def test_member_list_uses_the_chosen_nicknames(tmp_path):
+    # UT-136: 一覧の呼び名を決めた人（2026-11-15 霧島リンカさん）。字幕に多い グラちゃん・ラオラ ではなく、
+    # ぐらちゃん・ラオーラ を出し、その呼び名で検索しても関連語タブが出る。ジジ・ムリンの推しマークは 👧
+    service = _member_service(tmp_path, ["グラちゃんいる", "グラちゃんだ", "ラオラちゃんとラオラ"])
+    by_name = {m["name"]: m for m in service.members()["members"]}
+    assert by_name["Gawr Gura"]["nickname"] == "ぐらちゃん" and by_name["Gawr Gura"]["count"] == 2
+    assert by_name["Raora Panthera"]["nickname"] == "ラオーラ"
+    assert by_name["Gigi Murin"]["mark"] == "👧"
+    res = service.search({"q": "ぐらちゃん", "tab": "related"})
+    assert res["related"]["tag"] == "Gawr Gura" and res["counts"]["related"] == 2
+    assert service.search({"q": "ラオーラ", "tab": "related"})["related"]["tag"] == "Raora Panthera"
+    # 一覧の呼び名は字幕の中では探さない（関連語の一致は変えない）
+    assert all(w.word != "ぐらちゃん" for w in service.related.tags["Gawr Gura"].words)
+
+
+def test_member_list_from_an_older_build(tmp_path):
+    # 2026-11-15 より前の build は一覧だけを保存していた。期生の並びは空で返す
+    import json
+
+    service = _member_service(tmp_path, [])
+    conn = db.connect(service.cfg.db_path)
+    db.set_meta(
+        conn, "members", json.dumps([{"name": "a", "mark": "", "nickname": "a", "count": 0}])
+    )
+    conn.commit()
+    conn.close()
+    assert service.members() == {
+        "members": [{"name": "a", "mark": "", "nickname": "a", "count": 0}],
+        "groups": [],
+    }
 
 
 def _get(handler_cls, path: str, headers: dict[str, str] | None = None):

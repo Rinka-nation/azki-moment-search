@@ -462,7 +462,7 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
         total_ts = _build_timestamps(conn, cfg, dictionary, converter)
         related = load_related(cfg.dictionary_dir, dictionary)
         rel_utt, rel_ts = build_index(conn, related, marks)
-        # 画面の「ホロメンから探す」の一覧（/api/members）。推しマークは表示用に元の表記（異体字セレクタ付き）
+        # 画面の「ホロメンから探す」の一覧と期生の並び（/api/members）。推しマークは表示用に元の表記（異体字セレクタ付き）
         display_marks = (
             load_oshi_marks(marks_path, keep_variation=True) if marks_path.exists() else {}
         )

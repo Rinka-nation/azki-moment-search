@@ -441,10 +441,18 @@ JS に移す手間から、Python のまま Vercel で動かすことにした�
   text_raw, label, tier, candidates[], quotes[]`
 - `GET /api/context?video_id&ms` → 前後 30 秒の発言
 - `GET /api/stats` → 配信数・発言数・タイムスタンプ数・期間・データ作成日時
-- `GET /api/members` → `{members: [{name, mark, nickname, count}]}`。画面の「ホロメンから探す」（2026-11-10）。
-  ホロメン単体だけでユニットは載せない。字幕に出ない人も載せる（2026-11-13 霧島リンカさん。デビューしたばかりの人のため）。
-  build が related_hits から、名前・呼び名のうち AZKi の字幕にいちばん多く出るものを nickname に選び、meta の `members` に
-  保存する（推しマークの表の順。字幕に出ない人は呼び名の最初のもので載せる）。押すと nickname で検索して関連語タブを開く。読むのは meta の 1 行
+- `GET /api/members` → `{members: [{name, mark, nickname, count}], groups: [{name, members: [name]}]}`。
+  画面の「ホロメンから探す」（2026-11-10）。ホロメン単体だけでユニットは載せない。字幕に出ない人も載せる
+  （2026-11-13 霧島リンカさん。デビューしたばかりの人のため）。
+  groups は期生ごとの並び（2026-11-15 霧島リンカさん。`config/dictionary/related/member_list.toml`）。並びと見出しは
+  非公式 wiki のメンバー一覧に合わせ、卒業・契約を終えた人も元の期生に置く（潤羽るしあ・魔乃アロエは載せない）。
+  白上フブキは 1期生とゲーマーズの両方に入るので、members は 1 人 1 件にして groups から名前で引く。
+  members は groups の順で、どの期生にも無い人は最後の「その他」に入る。
+  nickname は build が related_hits から、名前・呼び名のうち AZKi の字幕にいちばん多く出るものを選ぶ（字幕に出ない人は
+  呼び名の最初のもの）。member_list.toml の `[nickname]` で決めた人はその呼び名（ぐらちゃん・ラオーラ。2026-11-15）で、
+  その呼び名でもタグを引ける（字幕の中では探さないので、関連語の一致は変わらない）。
+  build が meta の `members` に `{members, groups}` を保存し、API はその 1 行を読むだけ（2026-11-15 より前の build は一覧だけ
+  だったので、groups を空で返す）。押すと nickname で検索して関連語タブを開く
   推しマークのあるタイムスタンプは、build が related_ts_hits に（タグ = その人、word = 推しマーク、確か）入れる。
   これでその人の呼び名で検索すると、タイムスタンプのタブに推しマークの行も続く（2026-11-10。索引を引くだけで全件は読まない）
   関連語タブは、検索した呼び名そのものの発言も含める（一致タブと重なる。2026-11-10 霧島リンカさん。押した人の発言が

@@ -150,7 +150,7 @@ export function statsApi(): Promise<Stats> {
   return getJson('/api/stats', {})
 }
 
-/** 「ホロメンから探す」の 1 人分。nickname は AZKi の字幕にいちばん多く出る呼び名（これで検索する） */
+/** 「ホロメンから探す」の 1 人分。nickname は AZKi の字幕にいちばん多く出る呼び名か、決めた呼び名（これで検索する） */
 export interface Member {
   name: string
   mark: string
@@ -158,7 +158,14 @@ export interface Member {
   count: number
 }
 
-export function membersApi(): Promise<{ members: Member[] }> {
+/** 期生（1 行）。members は Member の name。白上フブキのように 2 つの期生に入る人もいる */
+export interface MemberGroup {
+  name: string
+  members: string[]
+}
+
+/** members は 1 人 1 件。groups は期生の並び（2026-11-15 より前の build では空） */
+export function membersApi(): Promise<{ members: Member[]; groups: MemberGroup[] }> {
   return getJson('/api/members', {})
 }
 

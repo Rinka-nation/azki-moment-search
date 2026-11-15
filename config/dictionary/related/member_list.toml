@@ -1,0 +1,86 @@
+# 画面の「ホロメンから探す」の並びと呼び名（一覧の見せ方だけ。字幕の補正と関連語の一致には使わない）
+# 期生ごとに 1 行ずつ並べる（2026-11-15 霧島リンカさん）。並びと見出しは 非公式 wiki（seesaawiki hololivetv）の
+# メニューの「メンバー一覧」に合わせる（2026-11-15 取得）。
+# - 卒業・契約を終えた人も、元の期生のデビュー順の位置に置く（wiki では「卒業生」「他の元メンバー」にいる人）。
+# - 潤羽るしあ・魔乃アロエは載せない（2026-11-15 霧島リンカさん）。AZKi は全部の配信が本人なので載せない（0期生）。
+# - 白上フブキは wiki と同じく 1期生とゲーマーズの両方に置く。
+# - Tsukumo Sana は Promise の前身の Council にいた（wiki では「元Council」）ので Promise に置く。
+# members は related/*.toml の [[member]] の name。どの期生にも入れていない人は、一覧の最後の「その他」に出る。
+
+[[group]]
+name = "0期生"
+members = ["ときのそら", "ロボ子さん", "さくらみこ", "星街すいせい"]
+
+[[group]]
+name = "1期生"
+members = ["夜空メル", "アキ・ローゼンタール", "赤井はあと", "白上フブキ", "夏色まつり"]
+
+[[group]]
+name = "2期生"
+members = ["湊あくあ", "紫咲シオン", "百鬼あやめ", "癒月ちょこ", "大空スバル"]
+
+[[group]]
+name = "ゲーマーズ"
+members = ["白上フブキ", "大神ミオ", "猫又おかゆ", "戌神ころね"]
+
+[[group]]
+name = "3期生"
+members = ["兎田ぺこら", "不知火フレア", "白銀ノエル", "宝鐘マリン"]
+
+[[group]]
+name = "4期生"
+members = ["天音かなた", "桐生ココ", "角巻わため", "常闇トワ", "姫森ルーナ"]
+
+[[group]]
+name = "5期生"
+members = ["雪花ラミィ", "桃鈴ねね", "獅白ぼたん", "尾丸ポルカ"]
+
+[[group]]
+name = "秘密結社holoX（6期生）"
+members = ["ラプラス・ダークネス", "鷹嶺ルイ", "博衣こより", "沙花叉クロヱ", "風真いろは"]
+
+[[group]]
+name = "AREA15（ID1期生）"
+members = ["Ayunda Risu", "Moona Hoshinova", "Airani Iofifteen"]
+
+[[group]]
+name = "holoro（ID2期生）"
+members = ["Kureiji Ollie", "Anya Melfissa", "Pavolia Reine"]
+
+[[group]]
+name = "holoh3ro（ID3期生）"
+members = ["Vestia Zeta", "Kaela Kovalskia", "Kobo Kanaeru"]
+
+[[group]]
+name = "Myth"
+members = ["Mori Calliope", "Takanashi Kiara", "Ninomae Ina'nis", "Gawr Gura", "Watson Amelia"]
+
+[[group]]
+name = "Promise"
+members = ["IRyS", "Tsukumo Sana", "Ceres Fauna", "Ouro Kronii", "Nanashi Mumei", "Hakos Baelz"]
+
+[[group]]
+name = "Advent"
+members = ["Shiori Novella", "Koseki Bijou", "Nerissa Ravencroft", "FUWAMOCO"]
+
+[[group]]
+name = "Justice"
+members = ["Elizabeth Rose Bloodflame", "Gigi Murin", "Cecilia Immergreen", "Raora Panthera"]
+
+[[group]]
+name = "ReGLOSS"
+members = ["火威青", "音乃瀬奏", "一条莉々華", "儒烏風亭らでん", "轟はじめ"]
+
+[[group]]
+name = "FLOW GLOW"
+members = ["響咲リオナ", "虎金妃笑虎", "水宮枢", "輪堂千速", "綺々羅々ヴィヴィ"]
+
+[[group]]
+name = "アソビ★まわり隊！"
+members = ["熱千めら", "宙科そぴあ", "鈴鳴つづり", "百灯キョーコ"]
+
+# 一覧に出す呼び名（2026-11-15 霧島リンカさん）。書いていない人は、名前・呼び名のうち AZKi の字幕にいちばん多く出るもの。
+# 一覧で押すとこの呼び名で検索するので、この呼び名でもその人の関連語タブが出るようにしている（字幕の中では探さない）
+[nickname]
+"Gawr Gura" = "ぐらちゃん"  # 字幕では「グラちゃん」が多い。公式の表記（がうる・ぐら）に合わせてひらがな
+"Raora Panthera" = "ラオーラ"  # 字幕では「ラオラ」が多い

@@ -31,7 +31,7 @@ vi.mock('./api', async (orig) => ({
     date_to: null,
     built_at: null,
   })),
-  membersApi: vi.fn(async () => ({ members: [] })),
+  membersApi: vi.fn(async () => ({ members: [], groups: [] })),
 }))
 
 async function open(search: string) {
@@ -209,7 +209,7 @@ describe('members', () => {
     const api = await import('./api')
     const m = (nickname: string, count: number) => ({ name: nickname, mark: '', nickname, count })
     const all = Array.from({ length: 12 }, (_, i) => m(`m${i}`, i))
-    vi.mocked(api.membersApi).mockResolvedValueOnce({ members: all })
+    vi.mocked(api.membersApi).mockResolvedValueOnce({ members: all, groups: [] })
     const before = vi.mocked(api.membersApi).mock.calls.length
     const { w } = await open('/')
     expect(vi.mocked(api.membersApi).mock.calls.length).toBe(before + 1)

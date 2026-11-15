@@ -571,6 +571,13 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
   box-shadow: var(--shadow);
 }
 
+/* スマホは余白を詰め、「ホロメンから探す」の 1 つの期生を 1 行に収める幅を作る（2026-11-15） */
+@media (width < 480px) {
+  .hero:not(.compact) .search-card {
+    padding: 12px 10px;
+  }
+}
+
 .scale {
   margin: 12px 0 0;
   color: var(--accent-strong);
