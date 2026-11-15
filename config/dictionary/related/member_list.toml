@@ -84,3 +84,36 @@ members = ["熱千めら", "宙科そぴあ", "鈴鳴つづり", "百灯キョ�
 [nickname]
 "Gawr Gura" = "ぐらちゃん"  # 字幕では「グラちゃん」が多い。公式の表記（がうる・ぐら）に合わせてひらがな
 "Raora Panthera" = "ラオーラ"  # 字幕では「ラオラ」が多い
+"虎金妃笑虎" = "ニコたん"  # 字幕では「ニコたん」が 99 件で「にこちゃん」65 件より多い（2026-11-15 霧島リンカさん）
+
+# 検索でだけ引く名前（2026-11-15 霧島リンカさん）。この名前で検索すると、その人の関連語タブが出る。
+# 字幕の中では探さないので、関連語の一致は変わらない。中黒とスペースは無視して比べる（がうるぐら でも引ける）。
+# 正式な表記は 非公式 wiki のメニューの表記（2026-11-15 取得）。英語の名前は related/hololive.toml の name で引ける
+[names]
+"Ayunda Risu" = ["アユンダ・リス"]
+"Moona Hoshinova" = ["ムーナ・ホシノヴァ"]
+"Airani Iofifteen" = ["アイラニ・イオフィフティーン"]
+"Kureiji Ollie" = ["クレイジー・オリー"]
+"Anya Melfissa" = ["アーニャ・メルフィッサ"]
+"Pavolia Reine" = ["パヴォリア・レイネ"]
+"Vestia Zeta" = ["ベスティア・ゼータ"]
+"Kaela Kovalskia" = ["カエラ・コヴァルスキア"]
+"Kobo Kanaeru" = ["こぼ・かなえる"]
+"Mori Calliope" = ["森カリオペ"]
+"Takanashi Kiara" = ["小鳥遊キアラ"]
+"Ninomae Ina'nis" = ["一伊那尓栖"]
+"Gawr Gura" = ["がうる・ぐら"]
+"Watson Amelia" = ["ワトソン・アメリア"]
+"Tsukumo Sana" = ["九十九佐命"]
+"Ceres Fauna" = ["セレス・ファウナ"]
+"Ouro Kronii" = ["オーロ・クロニー"]
+"Nanashi Mumei" = ["七詩ムメイ"]
+"Hakos Baelz" = ["ハコス・ベールズ"]
+"Shiori Novella" = ["シオリ・ノヴェラ"]
+"Koseki Bijou" = ["古石ビジュー"]
+"Nerissa Ravencroft" = ["ネリッサ・レイヴンクロフト"]
+"FUWAMOCO" = ["Fuwawa Abyssgard", "フワワ・アビスガード", "Mococo Abyssgard", "モココ・アビスガード"]
+"Elizabeth Rose Bloodflame" = ["エリザベス・ローズ・ブラッドフレイム"]
+"Gigi Murin" = ["ジジ・ムリン"]
+"Cecilia Immergreen" = ["セシリア・イマーグリーン"]
+"Raora Panthera" = ["ラオーラ・パンテーラ"]

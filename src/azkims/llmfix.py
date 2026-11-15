@@ -101,13 +101,27 @@ def official_names(terms: Iterable[Term]) -> dict[str, tuple[str, str]]:
     return names
 
 
+# 3 文字以上だけ（ココ・メル・ミオ のような 2 文字は普通の言葉と重なり、ココソラちゃんち → ここそらちゃんち を捨てていた）
+_GIVEN_NAME = re.compile(r"[一-龯々]+([ぁ-ゖァ-ヺー]{3,})$")
+
+
 def member_names(terms: Iterable[Term]) -> dict[str, str]:
-    """ホロメンの名前・呼び名 → その人（Term.member）。"""
-    return {
+    """ホロメンの名前・呼び名 → その人（Term.member）。
+
+    フルネームの下の名前（姫森ルーナ → ルーナ）も入れる。辞書に ルーナ だけの語は無いので、AI修正が
+    ムーナ（Moona Hoshinova）を ルーナ に変えたのを見逃していた（2026-11-15、213 発言のうち 31）。
+    """
+    terms = list(terms)
+    out = {
         t.canonical: t.member
         for t in terms
         if t.category in ("hololive", "nickname") and len(t.canonical) >= 2
     }
+    for t in terms:
+        m = _GIVEN_NAME.search(t.canonical) if t.category == "hololive" else None
+        if m:
+            out.setdefault(m.group(1), t.member)
+    return out
 
 
 def swaps_member(wrong: str, fix: str, members: dict[str, str]) -> bool:

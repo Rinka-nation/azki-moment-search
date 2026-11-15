@@ -726,11 +726,15 @@ def test_member_list_config_rejects_unknown_names(tmp_path):
     assert rel.groups == [related.Group("4期生", ("天音かなた",))]
     assert rel.tag_of("かなたそ").name == "天音かなた"
     assert rel.tag_of("かなたん").name == "天音かなた"  # 元の呼び名もそのまま
+    rel = load('\n[names]\n"天音かなた" = ["あまね・かなた"]\n')
+    assert rel.tag_of("あまね かなた").name == "天音かなた"  # 中黒・スペースは無視する
     for bad in (
         '[[group]]\nname = "3期生"\nmembers = ["兎田ぺこーら"]\n',  # 名前の書き間違い
         '[[group]]\nname = "x"\nmembers = ["かなけん"]\n',  # ユニットは載せない
         '[nickname]\n"天音かなだ" = "かなたそ"\n',
         '[nickname]\n"天音かなた" = "ぺこちゃん"\n',  # 他の人の呼び名
+        '[names]\n"天音かなた" = ["ぺこちゃん"]\n',  # 検索でだけ引く名前も同じ
+        '[names]\n"天音かなだ" = ["あまねかなた"]\n',
     ):
         with pytest.raises(DictionaryError):
             load("\n" + bad)

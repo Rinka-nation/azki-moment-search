@@ -757,6 +757,13 @@ def related_query(terms: list[SearchTerm], related: Related) -> RelatedQuery | N
         tag = related.tag_of(t.surface)
         if tag is not None:
             return RelatedQuery(tag.name, terms, [x for x in terms if x is not t])
+    # スペースを含む名前（Kobo Kanaeru）は語に分かれるので、続いた語をつないでも引く。長い方を先に
+    # （2026-11-15。以前は英語のフルネームで検索すると関連語タブが出なかった）
+    for size in range(len(terms), 1, -1):
+        for i in range(len(terms) - size + 1):
+            tag = related.tag_of(" ".join(t.surface for t in terms[i : i + size]))
+            if tag is not None:
+                return RelatedQuery(tag.name, terms, terms[:i] + terms[i + size :])
     return None
 
 

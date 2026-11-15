@@ -539,6 +539,24 @@ def test_member_list_uses_the_chosen_nicknames(tmp_path):
     assert service.search({"q": "ラオーラ", "tab": "related"})["related"]["tag"] == "Raora Panthera"
     # 一覧の呼び名は字幕の中では探さない（関連語の一致は変えない）
     assert all(w.word != "ぐらちゃん" for w in service.related.tags["Gawr Gura"].words)
+    assert by_name["虎金妃笑虎"]["nickname"] == "ニコたん"  # 字幕に多い表記（霧島リンカさん）
+
+
+def test_full_names_open_the_related_tab(tmp_path):
+    # UT-140: 英語の名前（スペースで語に分かれる）と、検索でだけ引く正式な表記（[names]）で関連語タブが出る。
+    # 中黒・スペースは無視する。名前と一緒の語は、その語を含む発言に絞る（2026-11-15）
+    service = _member_service(
+        tmp_path, ["グラちゃんいる", "グラちゃんとホロドリ", "こぼちゃん来た"]
+    )
+    tag = lambda q: (service.search({"q": q, "tab": "related"})["related"] or {}).get("tag")
+    for q in ("Gawr Gura", "gawr gura", "がうる・ぐら", "がうるぐら", "がうる ぐら"):
+        assert tag(q) == "Gawr Gura", q
+    assert tag("Kobo Kanaeru") == tag("こぼ・かなえる") == "Kobo Kanaeru"
+    assert tag("ハコス・ベールズ") == "Hakos Baelz" and tag("モココ・アビスガード") == "FUWAMOCO"
+    res = service.search({"q": "Gawr Gura ホロドリ", "tab": "related"})
+    assert res["related"]["tag"] == "Gawr Gura" and res["counts"]["related"] == 1
+    # 正式な表記も字幕の中では探さない
+    assert all(w.word != "がうる・ぐら" for w in service.related.tags["Gawr Gura"].words)
 
 
 def test_member_list_from_an_older_build(tmp_path):

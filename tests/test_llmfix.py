@@ -134,6 +134,13 @@ def test_ai_fix_must_not_swap_members():
     # 同じ人の表記を直す・誤認識を名前に直すのはよい
     assert not swaps_member("彼たん", "かなたん", members)
     assert not swaps_member("かなたんとぺこら", "かなたんとぺこらちゃん", members)
+    # UT-139: ムーナ（Moona Hoshinova）を ルーナ（姫森ルーナ の下の名前）にしない（2026-11-15、31 発言で起きていた）
+    assert swaps_member("ムーナと精神統一", "ルーナと精神統一", members)
+    assert members["ルーナ"] == "姫森ルーナ"
+    # 2 文字の下の名前（ココ）は普通の言葉と重なるので見ない。ロボ子さん の さん も名前にしない
+    assert "さん" not in members and not swaps_member(
+        "ココソラちゃんち", "ここそらちゃんち", members
+    )
 
 
 def test_broken_propagated_rows_are_dropped_not_fatal(tmp_path):

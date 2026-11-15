@@ -42,6 +42,9 @@ class Tag:
     words: tuple[RelatedWord, ...]
     members: tuple[str, ...] = ()  # ユニットのメンバー
     nickname: str = ""  # 「ホロメンから探す」に出す呼び名（member_list.toml）。無ければ字幕にいちばん多く出る呼び名
+    lookup: tuple[
+        str, ...
+    ] = ()  # 検索でだけ引く名前（member_list.toml の [names]。正式な表記など）。字幕の中では探さない
 
 
 @dataclass(frozen=True)
@@ -56,15 +59,22 @@ class Related:
     def __init__(self, tags: list[Tag], groups: list[Group] | None = None):
         self.tags = {t.name: t for t in tags}
         self.groups = groups or []
-        # 一覧に出す呼び名（ぐらちゃん）でもタグを引けるようにする。字幕の中では探さない
-        self._by_name = {_key(n): t for t in tags for n in (*t.names, t.nickname) if n}
+        # 一覧に出す呼び名（ぐらちゃん）と正式な表記（がうる・ぐら）でもタグを引けるようにする。字幕の中では探さない
+        self._by_name = {
+            _lookup_key(n): t for t in tags for n in (*t.names, t.nickname, *t.lookup) if n
+        }
 
     def tag_of(self, surface: str) -> Tag | None:
-        return self._by_name.get(_key(surface))
+        return self._by_name.get(_lookup_key(surface))
 
 
 def _key(s: str) -> str:
     return normalize_text(s).lower()
+
+
+def _lookup_key(s: str) -> str:
+    """タグを引くときの形。中黒とスペースは無視する（がうる・ぐら = がうるぐら、Kobo Kanaeru = kobokanaeru）。"""
+    return re.sub(r"[\s・･]", "", _key(s))
 
 
 def _to_hiragana(s: str) -> str:
@@ -103,6 +113,7 @@ def load_related(directory: Path, dictionary: Dictionary) -> Related:
     units: list[dict] = []
     groups: list[dict] = []  # 「ホロメンから探す」の期生（member_list.toml）
     display: dict[str, str] = {}  # ホロメン → 一覧に出す呼び名（member_list.toml）
+    extra: dict[str, list[str]] = {}  # ホロメン → 検索でだけ引く名前（member_list.toml の [names]）
     for path in sorted((directory / RELATED_DIR).glob("*.toml")):
         with open(path, "rb") as f:
             raw = tomllib.load(f)
@@ -110,6 +121,8 @@ def load_related(directory: Path, dictionary: Dictionary) -> Related:
         units += raw.get("unit", [])
         groups += raw.get("group", [])
         display |= raw.get("nickname", {})
+        for member, ns in raw.get("names", {}).items():
+            extra.setdefault(member, []).extend(ns)
 
     names: dict[str, list[str]] = {}
     words: dict[str, list[RelatedWord]] = {}
@@ -135,16 +148,27 @@ def load_related(directory: Path, dictionary: Dictionary) -> Related:
         for member in g["members"]:
             if member not in words:
                 raise DictionaryError(f"related: unknown member {member!r} in group {g['name']!r}")
-    owner = {_key(n): m for m, ns in names.items() for n in ns} | {
-        _key(u["name"]): u["name"] for u in units
+    owner = {_lookup_key(n): m for m, ns in names.items() for n in ns} | {
+        _lookup_key(u["name"]): u["name"] for u in units
     }
-    for member, nickname in display.items():
+    added = [(m, n, "[nickname]") for m, n in display.items()]
+    added += [(m, n, "[names]") for m, ns in extra.items() for n in ns]
+    for member, name, table in added:
         if member not in words:
-            raise DictionaryError(f"related: unknown member {member!r} in [nickname]")
-        # 他の人・ユニットの名前を一覧の呼び名にすると、押したときに別の人の関連語タブになる
-        if owner.get(_key(nickname), member) != member:
-            raise DictionaryError(f"related: nickname {nickname!r} of {member!r} is another name")
-    tags += [Tag(n, tuple(names[n]), tuple(words[n]), nickname=display.get(n, "")) for n in words]
+            raise DictionaryError(f"related: unknown member {member!r} in {table}")
+        # 他の人・ユニットの名前を書くと、検索したとき・押したときに別の人の関連語タブになる
+        if owner.setdefault(_lookup_key(name), member) != member:
+            raise DictionaryError(f"related: {name!r} of {member!r} is another name")
+    tags += [
+        Tag(
+            n,
+            tuple(names[n]),
+            tuple(words[n]),
+            nickname=display.get(n, ""),
+            lookup=tuple(extra.get(n, [])),
+        )
+        for n in words
+    ]
     return Related(tags, [Group(g["name"], tuple(g["members"])) for g in groups])
 
 
