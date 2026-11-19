@@ -2,7 +2,7 @@
 
     .venv/Scripts/python scripts/backup_data.py [出力先のフォルダ]
 
-- 入れるもの: 字幕の原本（captions）、コメント（comments）、AI修正 の入出力（llm）、調査（research）、
+- 入れるもの: 字幕の原本（captions）、コメント（comments）、AI修正 の入出力（llm）、調査（research）、歌の区間（songs）、
   手で直した字幕（manual_fixes.jsonl）、公開中の Turso の記録（turso_active.json）、git の控え（backup）
 - 入れないもの: azkims.sqlite と turso_upload.sqlite（build で作り直せる）、*.env（トークン。クラウドに置かない）
 - 出力先を省くと output/backup（git 管理外）。同じフォルダの古い zip は新しい 4 個を残して消す
@@ -20,6 +20,7 @@ INCLUDE = [
     "comments",
     "llm",
     "research",
+    "songs",
     "backup",
     "manual_fixes.jsonl",
     "turso_active.json",

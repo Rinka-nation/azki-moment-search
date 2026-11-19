@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from azkims import db, manualfix, rules, youtube
+from azkims import db, manualfix, rules, songs, youtube
 from azkims.captions import parse_captions
 from azkims.config import PROJECT_ROOT, Config
 from azkims.dictionary import Dictionary, Term, load_dictionary
@@ -385,7 +385,9 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
         "SELECT video_id, title FROM streams WHERE caption_status = 'ok' AND excluded_reason IS NULL "
         "ORDER BY upload_date DESC, video_id"
     ).fetchall()
-    total_utt = total_fix = total_cand = total_readout = total_ai = 0
+    # 歌の区間の発言は入れない（歌詞は他の人の著作物。songs.py）
+    song_ranges = songs.load(cfg.data_dir / "songs", {r["video_id"] for r in streams})
+    total_utt = total_fix = total_cand = total_readout = total_ai = total_song = 0
     with db.transaction(conn):
         db.reset_utterances(conn)
         for row in streams:
@@ -401,6 +403,12 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
                 if len(raw := normalize_text(utt.text)) >= 2
             ]
             utts.sort(key=lambda x: x[0].start_ms)
+            if ranges := song_ranges.get(vid):
+                kept_utts = [
+                    x for x in utts if not songs.overlaps(ranges, x[0].start_ms, x[0].end_ms)
+                ]
+                total_song += len(utts) - len(kept_utts)
+                utts = kept_utts
             topical = stream_topical(
                 [raw for _, raw in utts],
                 row["title"],
@@ -482,6 +490,9 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
         f"{total_ts} timestamp entries, "
         f"{rel_utt} + {rel_ts} related hits"
     )
+    if song_ranges:
+        n = sum(len(r) for r in song_ranges.values())
+        log(f"歌の区間: {len(song_ranges)} 配信の {n} 区間で、{total_song} 発言を外しました")
     if manual or manual_stats.raw_changed:
         log(f"手で直した字幕: {len(manual)} 件のうち {manual_stats.used} 件を適用")
         for vid, ms in manual_stats.raw_changed:

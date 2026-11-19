@@ -402,6 +402,16 @@ reading = "ヒトカゲ"
 | live_status が was_live 以外 | live_status:* （終了後の sync で再判定） |
 | タイトルに歌枠パターン | singing |
 
+歌枠でない配信の中の歌（AZラジ・初期の生放送・記念配信の歌のコーナー）は、配信ごとは外さず、その区間の発言だけを
+build で入れない（2026-11-19 霧島リンカさん。歌詞は他の人の著作物）。字幕の原本は残す。`songs.py`:
+
+- 区間の元: AZKi Song Database（https://azki-song-db.mitsugogo.tech/）の写し `data/songs/songdb.json`
+  （`tools/songs/fetch_songdb.py` で手で 1 回取る）と、歌の DB に無い配信を人が書く `data/songs/manual.tsv`。
+- 歌の DB には開始しか無い。終わり = min(開始 + その曲のほかの配信での次の曲までの間隔の中央値 + 30 秒, 次の曲の開始)。
+  開始は 10 秒前から。間隔の分からない曲は 420 秒。終わりが載っている 51 曲で、中央値は 48 曲で曲より長かった。
+- 迷ったら歌を残すより前後の話を外す。区間に少しでもかかる発言は外す。
+- 歌の DB は AZラジを載せていない（2026-11-19 時点）。AZラジは manual.tsv に書く。
+
 ## 8. フェーズ
 
 1. **PoC**: 直近 20 配信で sync → fetch → build → search / review を CLI で回す（済）
