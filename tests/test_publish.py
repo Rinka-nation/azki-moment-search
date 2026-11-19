@@ -380,3 +380,14 @@ def test_stale_inputs_finds_changes_after_the_build(cfg, tmp_path):
     (root / "web" / "src" / "App.vue").write_text("y", encoding="utf-8")
     stale = real_stale_inputs(cfg, root)
     assert stale[0] == "a.toml" and stale[1].startswith("web/src")
+
+
+def test_fingerprint_follows_song_ranges_and_hand_fixes(cfg):
+    """UT-146: 歌の区間と手で直した字幕を直しても公開し直す（2026-11-19）"""
+    before = content_fingerprint(cfg)
+    (cfg.data_dir / "songs").mkdir(exist_ok=True)
+    (cfg.data_dir / "songs" / "manual.tsv").write_text("v1\t0:00\t2:00\n", encoding="utf-8")
+    after_songs = content_fingerprint(cfg)
+    assert after_songs != before
+    (cfg.data_dir / "manual_fixes.jsonl").write_text("{}\n", encoding="utf-8")
+    assert content_fingerprint(cfg) != after_songs

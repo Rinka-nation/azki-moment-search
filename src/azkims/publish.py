@@ -277,6 +277,13 @@ def content_fingerprint(cfg: Config) -> str:
         digest.update(path.read_bytes())
     for path in _input_files(cfg):
         digest.update(path.read_bytes())
+    # 手で直した字幕と歌の区間も build の結果を変える（入れていなかったので、区間を足しても公開されなかった。2026-11-19）
+    data_inputs = [cfg.data_dir / "manual_fixes.jsonl"]
+    data_inputs += sorted(p for p in (cfg.data_dir / "songs").glob("*") if p.is_file())
+    for path in data_inputs:
+        if path.exists():
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
     llm = cfg.data_dir / "llm"
     code = [PROJECT_ROOT / "src" / "azkims", PROJECT_ROOT / "vercel", PROJECT_ROOT / "web" / "dist"]
     for root, pattern in [(llm / "out", "*.jsonl"), (llm / "prop" / "out", "*.jsonl")] + [
