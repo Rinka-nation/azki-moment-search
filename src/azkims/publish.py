@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from azkims import whisper
 from azkims.config import PROJECT_ROOT, Config
 from azkims.deploy import DEPLOY_DIR, bundle_vercel, export_for_turso
 from azkims.search import INCLUDED_ONLY
@@ -266,7 +267,7 @@ def content_fingerprint(cfg: Config) -> str:
     with closing(sqlite3.connect(f"file:{cfg.db_path}?mode=ro", uri=True)) as conn:
         videos = conn.execute(
             "SELECT video_id FROM streams "
-            "WHERE excluded_reason IS NULL AND caption_status = 'ok' ORDER BY video_id"
+            f"WHERE excluded_reason IS NULL AND {whisper.SEARCHABLE} ORDER BY video_id"
         )
         for (video_id,) in videos:
             digest.update(video_id.encode())
@@ -280,6 +281,8 @@ def content_fingerprint(cfg: Config) -> str:
     # 手で直した字幕と歌の区間も build の結果を変える（入れていなかったので、区間を足しても公開されなかった。2026-11-19）
     data_inputs = [cfg.data_dir / "manual_fixes.jsonl"]
     data_inputs += sorted(p for p in (cfg.data_dir / "songs").glob("*") if p.is_file())
+    # Whisper で文字にした配信（自動字幕が無い配信。whisper.py）
+    data_inputs += sorted((cfg.data_dir / "whisper" / "out").glob("*.json"))
     for path in data_inputs:
         if path.exists():
             digest.update(path.name.encode())

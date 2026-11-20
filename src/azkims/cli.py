@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from azkims import db, pipeline
+from azkims import db, pipeline, whisper
 from azkims.config import load_config
 from azkims.dictionary import append_review_decision, load_dictionary
 from azkims.reading import ReadingConverter
@@ -33,7 +33,7 @@ def _corpus_rows(conn, streams: int | None):
     params: list = []
     if streams:
         sql += (
-            "WHERE u.video_id IN (SELECT video_id FROM streams WHERE caption_status = 'ok' "
+            f"WHERE u.video_id IN (SELECT video_id FROM streams WHERE {whisper.SEARCHABLE} "
             "ORDER BY list_order LIMIT ?) "
         )
         params.append(streams)
@@ -405,7 +405,7 @@ def cmd_stats(args, cfg, conn):
     print(f"utterances         : {q('SELECT COUNT(*) FROM utterances')}")
     print(f"corrections        : {q('SELECT COUNT(*) FROM corrections')}")
     lo, hi = conn.execute(
-        "SELECT MIN(upload_date), MAX(upload_date) FROM streams WHERE caption_status = 'ok'"
+        f"SELECT MIN(upload_date), MAX(upload_date) FROM streams WHERE {whisper.SEARCHABLE}"
     ).fetchone()
     print(f"date range         : {lo} .. {hi}")
     print(f"built at           : {db.get_meta(conn, 'built_at')}")

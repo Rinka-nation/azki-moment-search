@@ -23,6 +23,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
+from azkims import whisper
 from azkims.config import PROJECT_ROOT, Config
 
 DEPLOY_DIR = PROJECT_ROOT / "deploy"
@@ -62,7 +63,7 @@ def export_slim_db(src: Path, dst: Path) -> None:
             f"""
             CREATE TABLE streams_slim AS
                 SELECT {_STREAM_COLUMNS} FROM streams
-                WHERE excluded_reason IS NULL AND caption_status = 'ok';
+                WHERE excluded_reason IS NULL AND {whisper.SEARCHABLE};
             DROP TABLE streams;
             ALTER TABLE streams_slim RENAME TO streams;
             CREATE UNIQUE INDEX idx_streams_video ON streams(video_id);

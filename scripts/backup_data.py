@@ -19,6 +19,7 @@ INCLUDE = [
     "captions",
     "comments",
     "llm",
+    "whisper",
     "research",
     "songs",
     "backup",

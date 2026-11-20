@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS streams (
     availability    TEXT,             -- public / subscriber_only / ...
     live_status     TEXT,             -- was_live / is_upcoming / ...
     excluded_reason TEXT,             -- NULL なら検索対象
-    caption_status  TEXT,             -- NULL(未取得) / ok / no_captions / error
+    caption_status  TEXT,             -- NULL(未取得) / ok / no_captions / error / whisper（字幕が無く Whisper で文字にした）
     caption_error   TEXT,
     fetched_at      TEXT
 );

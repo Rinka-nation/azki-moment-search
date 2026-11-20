@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from azkims import db, manualfix
+from azkims import db, manualfix, whisper
 from azkims.config import PROJECT_ROOT, Config
 from azkims.dictionary import load_dictionary
 from azkims.reading import ReadingConverter
@@ -281,11 +281,11 @@ class SearchService:
             saved = lambda key, sql: int(db.get_meta(conn, key) or one(sql))
             lo, hi = conn.execute(
                 "SELECT MIN(upload_date), MAX(upload_date) FROM streams "
-                "WHERE caption_status = 'ok' AND excluded_reason IS NULL"
+                f"WHERE {whisper.SEARCHABLE} AND excluded_reason IS NULL"
             ).fetchone()
             return {
                 "streams": one(
-                    "SELECT COUNT(*) FROM streams WHERE caption_status = 'ok' "
+                    f"SELECT COUNT(*) FROM streams WHERE {whisper.SEARCHABLE} "
                     "AND excluded_reason IS NULL"
                 ),
                 "utterances": saved("utterance_count", "SELECT COUNT(*) FROM utterances"),

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from azkims import db, manualfix, rules, songs, youtube
+from azkims import db, manualfix, rules, songs, whisper, youtube
 from azkims.captions import parse_captions
 from azkims.config import PROJECT_ROOT, Config
 from azkims.dictionary import Dictionary, Term, load_dictionary
@@ -178,7 +178,7 @@ def fetch_comments(
     pending = conn.execute(
         "SELECT s.video_id, s.title FROM streams s "
         "LEFT JOIN comment_fetch c ON c.video_id = s.video_id "
-        f"WHERE s.caption_status = 'ok' AND s.excluded_reason IS NULL AND {status_cond} "
+        f"WHERE {whisper.SEARCHABLE} AND s.excluded_reason IS NULL AND {status_cond} "
         f"AND s.upload_date <= ? {since_cond} ORDER BY s.list_order LIMIT ?",
         [*params, limit or cfg.max_videos_per_run],
     ).fetchall()
@@ -369,6 +369,21 @@ def analyze_kept(
     return "\n".join(dict.fromkeys(f for f in forms if f)), a.reading
 
 
+def _sync_whisper_status(conn: sqlite3.Connection, cfg: Config) -> None:
+    """自動字幕が無い配信のうち、Whisper の結果がある配信を whisper に、無くなった配信を no_captions に戻す。"""
+    rows = conn.execute(
+        "SELECT video_id, caption_status FROM streams WHERE caption_status IN ('no_captions', ?)",
+        (whisper.STATUS,),
+    ).fetchall()
+    with db.transaction(conn):
+        for vid, status in rows:
+            want = whisper.STATUS if whisper.path_for(cfg.data_dir, vid).exists() else "no_captions"
+            if want != status:
+                conn.execute(
+                    "UPDATE streams SET caption_status = ? WHERE video_id = ?", (want, vid)
+                )
+
+
 def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
     dictionary = load_dictionary(cfg.dictionary_dir)
     converter = ReadingConverter(dictionary)
@@ -381,27 +396,31 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
     manual = manualfix.load(manualfix.path_for(cfg.data_dir))
     manual_stats = manualfix.ApplyStats()
     # 発言の番号を検索の「新しい順」と同じ並びにする（番号順に取れば一致を全部読まずに済む。search.UTTERANCE_ORDER）
+    # 自動字幕が無い配信は、Whisper の結果があれば字幕と同じ扱いで入れる（whisper.py）
+    _sync_whisper_status(conn, cfg)
     streams = conn.execute(
-        "SELECT video_id, title FROM streams WHERE caption_status = 'ok' AND excluded_reason IS NULL "
-        "ORDER BY upload_date DESC, video_id"
+        f"SELECT video_id, title, caption_status FROM streams WHERE {whisper.SEARCHABLE} "
+        "AND excluded_reason IS NULL ORDER BY upload_date DESC, video_id"
     ).fetchall()
     # 歌の区間の発言は入れない（歌詞は他の人の著作物。songs.py）
     song_ranges = songs.load(cfg.data_dir / "songs", {r["video_id"] for r in streams})
     total_utt = total_fix = total_cand = total_readout = total_ai = total_song = 0
+    total_whisper = 0
     with db.transaction(conn):
         db.reset_utterances(conn)
         for row in streams:
             vid = row["video_id"]
-            path = youtube.caption_path(cfg.captions_dir, vid, cfg.caption_lang)
-            if not path.exists():
-                log(f"missing caption cache: {vid}")
-                continue
+            if row["caption_status"] == whisper.STATUS:
+                parsed = whisper.load(whisper.path_for(cfg.data_dir, vid), cfg.segment_max_chars)
+                total_whisper += 1
+            else:
+                path = youtube.caption_path(cfg.captions_dir, vid, cfg.caption_lang)
+                if not path.exists():
+                    log(f"missing caption cache: {vid}")
+                    continue
+                parsed = parse_captions(path, cfg.segment_max_chars, cfg.segment_gap_ms)
             oshi_ctx, ts_topics = _stream_oshi_context(cfg, vid, dictionary, marks)
-            utts = [
-                (utt, raw)
-                for utt in parse_captions(path, cfg.segment_max_chars, cfg.segment_gap_ms)
-                if len(raw := normalize_text(utt.text)) >= 2
-            ]
+            utts = [(utt, raw) for utt in parsed if len(raw := normalize_text(utt.text)) >= 2]
             utts.sort(key=lambda x: x[0].start_ms)
             if ranges := song_ranges.get(vid):
                 kept_utts = [
@@ -490,6 +509,8 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
         f"{total_ts} timestamp entries, "
         f"{rel_utt} + {rel_ts} related hits"
     )
+    if total_whisper:
+        log(f"Whisper で文字にした配信: {total_whisper} 本")
     if song_ranges:
         n = sum(len(r) for r in song_ranges.values())
         log(f"歌の区間: {len(song_ranges)} 配信の {n} 区間で、{total_song} 発言を外しました")
