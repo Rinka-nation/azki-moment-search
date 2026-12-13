@@ -360,6 +360,49 @@ def _toml_str(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _parse_block(block: str) -> tuple[str, str, str] | None:
+    try:
+        parsed = tomllib.loads("[[" + block)
+    except tomllib.TOMLDecodeError:
+        return None
+    for kind in ("alias", "hold", "reject"):
+        entries = parsed.get(kind)
+        if entries and isinstance(entries[0], dict):
+            e = entries[0]
+            if isinstance(e.get("surface"), str) and isinstance(e.get("canonical"), str):
+                return kind, e["surface"], e["canonical"]
+    return None
+
+
+def dedupe_accepted(directory: Path) -> int:
+    """accepted.toml の重複ブロックと、alias/reject 済みの [[hold]] を取り除く。"""
+    path = directory / ACCEPTED_FILE
+    if not path.exists():
+        return 0
+    text = path.read_text(encoding="utf-8")
+    blocks = text.split("\n[[")
+    head, rest = blocks[0], blocks[1:]
+    parsed = [_parse_block(b) for b in rest]
+    decided = {(k, s, c)[1:] for item in parsed if item and item[0] in ("alias", "reject") for k, s, c in [item]}
+    seen: set[tuple[str, str, str]] = set()
+    kept: list[str] = []
+    for block, info in zip(rest, parsed, strict=True):
+        if info is None:
+            kept.append(block)
+            continue
+        kind, surface, canonical = info
+        if kind == "hold" and (surface, canonical) in decided:
+            continue
+        if info in seen:
+            continue
+        seen.add(info)
+        kept.append(block)
+    removed = len(rest) - len(kept)
+    if removed:
+        path.write_text("\n[[".join([head, *kept]), encoding="utf-8")
+    return removed
+
+
 def append_review_decision(
     directory: Path,
     kind: str,
@@ -369,8 +412,12 @@ def append_review_decision(
     competitors: list[str] | None = None,
     source: str = "",
 ) -> Path:
-    """source: どの仕組みで追加したか（"oshi" 等）。作り直すときに対象を見分けるため。"""
-    """Append an [[alias]] (accept), [[reject]] or [[hold]] entry to accepted.toml."""
+    """Append an [[alias]] (accept), [[reject]] or [[hold]] entry to accepted.toml.
+
+    source: どの仕組みで追加したか（"oshi" 等）。作り直すときに対象を見分けるため。
+    同じ (kind, surface, canonical) がすでにあれば重複追記せず、alias / reject 追記時は
+    同じ組の [[hold]] を取り除いて状態の矛盾を防ぐ。
+    """
     if kind not in ("alias", "reject", "hold"):
         raise ValueError(kind)
     if scope not in SCOPES:
@@ -381,6 +428,24 @@ def append_review_decision(
             "# azkims accept / reject が追記するレビュー結果。手で編集してもよい。\n",
             encoding="utf-8",
         )
+    text = path.read_text(encoding="utf-8")
+    blocks = text.split("\n[[")
+    head, rest = blocks[0], blocks[1:]
+    kept: list[str] = []
+    already = False
+    removed_hold = False
+    for block in rest:
+        info = _parse_block(block)
+        if info == (kind, surface, canonical):
+            already = True
+        if kind in ("alias", "reject") and info == ("hold", surface, canonical):
+            removed_hold = True
+            continue
+        kept.append(block)
+    if removed_hold:
+        path.write_text("\n[[".join([head, *kept]), encoding="utf-8")
+    if already:
+        return path
     lines = [
         f"\n[[{kind}]]",
         f"surface = {_toml_str(surface)}",

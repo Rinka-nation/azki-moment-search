@@ -51,7 +51,22 @@ EDITING_MARK = re.compile(r"[（(]編集中[）)]")
 MAX_CONSECUTIVE_ERRORS = 5
 
 
-def reclassify(conn: sqlite3.Connection, cfg: Config) -> None:
+def reclassify(conn: sqlite3.Connection, cfg: Config, video_id: str | None = None) -> None:
+    if video_id is not None:
+        r = conn.execute(
+            "SELECT video_id, title, availability, live_status, excluded_reason "
+            "FROM streams WHERE video_id = ?",
+            (video_id,),
+        ).fetchone()
+        if r is None:
+            return
+        reason = exclusion_reason(
+            r["video_id"], r["title"], r["availability"], r["live_status"], cfg
+        )
+        conn.execute("UPDATE streams SET excluded_reason = ? WHERE video_id = ?", (reason, video_id))
+        if reason != r["excluded_reason"]:
+            conn.execute("DELETE FROM meta WHERE key = ?", (INCLUDED_ONLY,))
+        return
     rows = conn.execute("SELECT video_id, title, availability, live_status FROM streams").fetchall()
     conn.executemany(
         "UPDATE streams SET excluded_reason = ? WHERE video_id = ?",
@@ -139,7 +154,7 @@ def fetch(
                 "WHERE video_id = ?",
                 (status, error, db.now_iso(), vid),
             )
-            reclassify(conn, cfg)
+            reclassify(conn, cfg, video_id=vid)
         shown = status or f"まだ新しい（{meta.upload_date}）ので次回"
         log(f"[{n + 1}/{len(pending)}] {vid} {shown} {row['title'][:50]}")
         if error and youtube.is_blocked(error):
@@ -453,18 +468,22 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
                     hand = normalize_text(hand)
                     ctx = dictionary.title_context(row["title"]) | oshi_ctx
                     tokens = converter.tokens(hand, context=ctx, near=near)
+                    fine_tokens = converter.tokens(hand, fine=True, context=ctx, near=near)
                     text, corrections, text_fuzzy, fuzzy = hand, [], None, []
                     reading = "".join(t.reading for t in tokens)
-                    words = list(dict.fromkeys(word_readings(tokens)))
+                    words = list(dict.fromkeys(word_readings(tokens) + word_readings(fine_tokens)))
                 fixes = ai_fixes.get((vid, utt.start_ms))
                 if fixes and text_kept is None and hand is None:
                     text_ai = apply_fixes(a.text, fixes)
                 if text_ai is not None:
-                    # 直した文の読みも索引に入れ、読みでも探せるようにする
+                    # 直した文の読みも長単位・短単位の両方で索引に入れ、読みでも探せるようにする
                     ctx = dictionary.title_context(row["title"]) | oshi_ctx
                     tokens = converter.tokens(text_ai, context=ctx, near=near)
+                    fine_tokens = converter.tokens(text_ai, fine=True, context=ctx, near=near)
                     reading = a.reading + "\n" + "".join(t.reading for t in tokens)
-                    words = list(dict.fromkeys(words + word_readings(tokens)))
+                    words = list(
+                        dict.fromkeys(words + word_readings(tokens) + word_readings(fine_tokens))
+                    )
                     total_ai += 1
                 db.insert_utterance(
                     conn,

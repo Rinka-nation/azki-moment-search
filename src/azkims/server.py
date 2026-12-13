@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 import sqlite3
 import threading
 import traceback
@@ -44,6 +45,7 @@ from azkims.search import (
     count_related,
     count_tiers,
     parse_query,
+    read_meta,
     related_query,
     related_word_counts,
     ruby_segments,
@@ -57,12 +59,25 @@ from azkims.turso import TursoConnection, TursoError
 
 DIST_DIR = PROJECT_ROOT / "web" / "dist"
 MAX_LIMIT = 50
-# 配信タイトルの絞り込みの長さの上限。タイトルは長くても 89 文字（2026-11-14、838 配信）。検索語と同じく、
+MAX_CURSOR = 2_000
+# 配信タイトル・関連語の絞り込みの長さの上限。タイトルは長くても 89 文字（2026-11-14、838 配信）。
 # 長い値で重い照合をさせないため（ISS-18。検索語の上限は search.MAX_QUERY_CHARS）
 MAX_TITLE_CHARS = 100
+MAX_WORD_CHARS = 100
 CONTEXT_BEFORE_MS = 30_000
 CONTEXT_AFTER_MS = 30_000
 TABS = ("match", "related", "maybe", "readout", "ts")
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+CURSOR_RE = re.compile(r"^x?(\d+)$")
+ALLOWED_PARAMS: dict[str, frozenset[str]] = {
+    "/api/search": frozenset(
+        {"q", "tab", "word", "title", "from", "to", "sort", "cursor", "limit", "counts", "exact"}
+    ),
+    "/api/context": frozenset({"video_id", "ms"}),
+    "/api/stats": frozenset(),
+    "/api/members": frozenset(),
+    "/api/admin": frozenset(),
+}
 
 
 class ApiError(Exception):
@@ -71,25 +86,38 @@ class ApiError(Exception):
         self.status = status
 
 
+def _parse_cursor(cursor: str) -> tuple[bool, int]:
+    if not cursor:
+        return False, 0
+    m = CURSOR_RE.fullmatch(cursor)
+    if not m:
+        raise ApiError("cursor の指定が正しくありません")
+    pos = int(m.group(1))
+    if pos > MAX_CURSOR:
+        raise ApiError(f"これより先のページは表示できません（上限 {MAX_CURSOR} 件）")
+    return cursor.startswith("x"), pos
+
+
 def _page(primary, extra, cursor: str, limit: int) -> tuple[list, str | None]:
     """本体（primary）の後ろに続き（extra）をつなげて limit 件取る。(hits, 次の cursor) を返す。
 
     どちらも (件数, offset) → 結果のリスト。1 件多く取って、続きがあるかを件数を数えずに知る。
     """
-    in_extra = cursor.startswith("x")
-    pos = _int(cursor.removeprefix("x"), 0, 0, 100_000)
+    in_extra, pos = _parse_cursor(cursor)
     hits: list = []
     if not in_extra:
         got = primary(limit + 1, pos)
         if len(got) > limit:
-            return got[:limit], str(pos + limit)
+            next_pos = pos + limit
+            return got[:limit], str(next_pos) if next_pos <= MAX_CURSOR else None
         hits, pos = got, 0
     if extra is None:
         return hits, None
     need = limit - len(hits)
     got = extra(need + 1, pos)
     if len(got) > need:
-        return hits + got[:need], f"x{pos + need}"
+        next_pos = pos + need
+        return hits + got[:need], f"x{next_pos}" if next_pos <= MAX_CURSOR else None
     return hits + got, None
 
 
@@ -107,6 +135,21 @@ class SearchService:
         self.related = load_related(cfg.dictionary_dir, dictionary)
         # Sudachi の tokenizer はスレッド間で共有しない
         self._lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._meta_cache: dict[str, str] | None = None
+        self._stats_cache: dict | None = None
+        self._members_cache: dict | None = None
+
+    def _get_meta(self, conn) -> dict[str, str]:
+        if self.immutable:
+            with self._cache_lock:
+                if self._meta_cache is not None:
+                    return self._meta_cache
+            loaded = read_meta(conn)
+            with self._cache_lock:
+                self._meta_cache = loaded
+            return loaded
+        return read_meta(conn)
 
     def _connect(self) -> sqlite3.Connection | TursoConnection:
         if self.remote:
@@ -136,17 +179,24 @@ class SearchService:
         if sort not in SORTS:
             raise ApiError(f"unknown sort: {sort}")
         cursor = params.get("cursor") or ""
+        _parse_cursor(cursor)
         limit = _int(params.get("limit"), 20, 1, MAX_LIMIT)
         with_counts = params.get("counts") != "0"
         title = params.get("title") or None
         if title and len(title) > MAX_TITLE_CHARS:
             raise ApiError(f"配信タイトルは {MAX_TITLE_CHARS} 文字までにしてください")
+        date_from = _date(params.get("from"))
+        date_to = _date(params.get("to"))
+        if date_from and date_to and date_from > date_to:
+            raise ApiError("開始日は終了日以前の日付にしてください")
         filters = {
             "title": title,
-            "date_from": _date(params.get("from")),
-            "date_to": _date(params.get("to")),
+            "date_from": date_from,
+            "date_to": date_to,
         }
         word = params.get("word") or None
+        if word and len(word) > MAX_WORD_CHARS:
+            raise ApiError(f"関連語の絞り込みは {MAX_WORD_CHARS} 文字までにしてください")
         exact = params.get("exact") == "1"
         dictionary = self.converter.dictionary
         try:
@@ -154,10 +204,11 @@ class SearchService:
                 terms = parse_query(query, self.converter, exact=exact)
             rq = None if exact else related_query(terms, self.related)
             with closing(self._connect()) as conn:
+                meta = self._get_meta(conn)
                 counts = tiers = related = capped = None
                 if with_counts:
                     # 件数は上限まで数えて止める。止めたものは capped に入れ、画面は「以上」の意味で + を付ける（ISS-23）
-                    tiers = count_tiers(conn, terms, limit=COUNT_LIMIT, **filters)
+                    tiers = count_tiers(conn, terms, limit=COUNT_LIMIT, meta=meta, **filters)
                     ts_total = search_timestamps(
                         conn, terms, limit=0, count_limit=COUNT_LIMIT, **filters
                     )[1]
@@ -169,9 +220,9 @@ class SearchService:
                     related_count = related_extra = ts_extra = 0
                     word_counts: list[tuple[str, int]] = []
                     if rq:
-                        related_count = count_related(conn, rq, 1, **filters)
-                        related_extra = count_related(conn, rq, 0, **filters)
-                        word_counts = related_word_counts(conn, rq, **filters)
+                        related_count = count_related(conn, rq, 1, meta=meta, **filters)
+                        related_extra = count_related(conn, rq, 0, meta=meta, **filters)
+                        word_counts = related_word_counts(conn, rq, meta=meta, **filters)
                         ts_extra = search_related_ts(conn, rq, limit=0, **filters)[1]
                         related = {
                             "tag": rq.tag,
@@ -214,7 +265,7 @@ class SearchService:
                         )
                 else:
                     primary = lambda n, o: captions(
-                        search(conn, terms, tab=tab, sort=sort, limit=n, offset=o, **filters)
+                        search(conn, terms, tab=tab, sort=sort, limit=n, offset=o, meta=meta, **filters)
                     )
                     # もしかして の後ろに、話題でない配信の weak の語を続ける
                     if tab == "maybe" and rq:
@@ -243,6 +294,8 @@ class SearchService:
         ms = _int(params.get("ms"), 0, 0, 100_000_000)
         if not video_id:
             raise ApiError("video_id が必要です")
+        if not VIDEO_ID_RE.fullmatch(video_id):
+            raise ApiError("video_id の形式が正しくありません")
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 f"SELECT u.id, u.start_ms, {RAW_SQL} AS text_raw, u.text, u.text_ai "
@@ -269,31 +322,52 @@ class SearchService:
 
     def members(self) -> dict:
         """「ホロメンから探す」の一覧と期生の並び（build が meta に保存したもの。1 行読むだけ）。"""
+        if self.immutable:
+            with self._cache_lock:
+                if self._members_cache is not None:
+                    return self._members_cache
         with closing(self._connect()) as conn:
             saved = json.loads(db.get_meta(conn, "members") or "[]")
         # 2026-11-15 より前の build は一覧だけを保存していた（期生の並びが無い）
-        return saved if isinstance(saved, dict) else {"members": saved, "groups": []}
+        result = saved if isinstance(saved, dict) else {"members": saved, "groups": []}
+        if self.immutable:
+            with self._cache_lock:
+                self._members_cache = result
+        return result
 
     def stats(self) -> dict:
+        if self.immutable:
+            with self._cache_lock:
+                if self._stats_cache is not None:
+                    return self._stats_cache
         with closing(self._connect()) as conn:
-            one = lambda sql: conn.execute(sql).fetchone()[0]
-            # 全行を数えないよう、公開用 DB では export_slim_db が保存した件数を読む
-            saved = lambda key, sql: int(db.get_meta(conn, key) or one(sql))
-            lo, hi = conn.execute(
-                "SELECT MIN(upload_date), MAX(upload_date) FROM streams "
+            streams_n, lo, hi = conn.execute(
+                "SELECT COUNT(*), MIN(upload_date), MAX(upload_date) FROM streams "
                 f"WHERE {whisper.SEARCHABLE} AND excluded_reason IS NULL"
             ).fetchone()
-            return {
-                "streams": one(
-                    f"SELECT COUNT(*) FROM streams WHERE {whisper.SEARCHABLE} "
-                    "AND excluded_reason IS NULL"
-                ),
-                "utterances": saved("utterance_count", "SELECT COUNT(*) FROM utterances"),
-                "timestamp_entries": saved("timestamp_count", "SELECT COUNT(*) FROM ts_entries"),
+            meta_rows = {
+                r[0]: r[1]
+                for r in conn.execute(
+                    "SELECT key, value FROM meta "
+                    "WHERE key IN ('utterance_count', 'timestamp_count', 'built_at')"
+                ).fetchall()
+            }
+            one = lambda sql: conn.execute(sql).fetchone()[0]
+            # 全行を数えないよう、公開用 DB では export_slim_db が保存した件数を読む
+            utt_n = int(meta_rows.get("utterance_count") or one("SELECT COUNT(*) FROM utterances"))
+            ts_n = int(meta_rows.get("timestamp_count") or one("SELECT COUNT(*) FROM ts_entries"))
+            result = {
+                "streams": streams_n,
+                "utterances": utt_n,
+                "timestamp_entries": ts_n,
                 "date_from": lo,
                 "date_to": hi,
-                "built_at": db.get_meta(conn, "built_at"),
+                "built_at": meta_rows.get("built_at"),
             }
+        if self.immutable:
+            with self._cache_lock:
+                self._stats_cache = result
+        return result
 
 
 def _date(value: str | None) -> str | None:
@@ -477,6 +551,11 @@ def make_handler(
                 routes["/api/admin"] = lambda _p: {"admin": True}
             if path in routes:
                 try:
+                    allowed = ALLOWED_PARAMS.get(path)
+                    if allowed is not None:
+                        unknown = sorted(set(params) - allowed)
+                        if unknown:
+                            raise ApiError(f"不明なパラメータです: {', '.join(unknown[:5])}")
                     self._json(HTTPStatus.OK, routes[path](params))
                 except ApiError as e:
                     self._json(e.status, {"error": str(e)})
@@ -518,7 +597,7 @@ def make_handler(
             if (
                 self.headers.get("Host", "").lower() not in (hosts or ())
                 or self.headers.get("Origin", "").lower() not in origins
-                or not self.headers.get("Content-Type", "").startswith("application/json")
+                or not self.headers.get("Content-Type", "").lower().startswith("application/json")
             ):
                 self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
                 return
@@ -529,6 +608,12 @@ def make_handler(
                 self._json(e.status, {"error": str(e)})
             except (ValueError, json.JSONDecodeError):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "JSON を送ってください"})
+            except Exception:  # noqa: BLE001
+                print(f"azkims: POST failed\n{traceback.format_exc()}", flush=True)
+                self._json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": "保存中にエラーが起きました"},
+                )
 
     return Handler
 

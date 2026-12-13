@@ -127,7 +127,7 @@ def test_old_database_is_deleted_only_after_the_alias_moves(cfg):
     assert names.index("upload") < names.index("deploy") < names.index("alias")
     assert names.index("alias") < events.index(("delete", "azkims-main"))
     state = publish.load_state(cfg)
-    assert state["name"] == "azkims-20261101-0840"
+    assert state["name"] == "azkims-20261101-084000"
     assert state["fingerprint"] == content_fingerprint(cfg)
     assert "read" not in state.values()  # トークンを保存しない
 
@@ -139,7 +139,7 @@ def test_failed_check_keeps_the_alias_and_old_database(cfg):
         _publish(cfg, events, FakeVercel(events, broken=True))
     assert ("alias", "https://new.vercel.app") not in events
     assert ("delete", "azkims-main") not in events
-    assert ("delete", "azkims-20261101-0840") in events
+    assert ("delete", "azkims-20261101-084000") in events
     assert publish.load_state(cfg)["name"] == "azkims-main"
 
 
@@ -230,7 +230,7 @@ def test_production_follows_after_the_checks(cfg):
     assert names.index("promote") < events.index(("delete", "azkims-main"))
     assert ("delete", "azkims-prod") in events
     state = publish.load_state(cfg)
-    assert state["production"] == state["name"] == "azkims-20261101-0840"
+    assert state["production"] == state["name"] == "azkims-20261101-084000"
 
 
 def test_publish_reports_deployments_without_removing_them(cfg):
@@ -288,7 +288,24 @@ def test_failed_production_keeps_its_database(cfg):
     assert not any(e[0] == "promote" for e in events)
     assert not any(e[0] == "delete" for e in events)  # 本番が使っている DB は消さない
     state = publish.load_state(cfg)
-    assert state["name"] == "azkims-20261101-0840" and state["production"] == "azkims-main"
+    assert state["name"] == "azkims-20261101-084000" and state["production"] == "azkims-main"
+    # 本番が切り替わっていないので fingerprint は前回のまま残り、次回 publish がスキップされない
+    assert state["fingerprint"] == "old"
+    events2 = []
+    assert (
+        publish.publish(
+            cfg,
+            lambda m: None,
+            FakePlatform(events2),
+            FakeVercel(events2),
+            now=lambda: datetime(2026, 11, 1, 8, 41, tzinfo=UTC),
+            sleep=lambda s: None,
+        )
+        is True
+    )
+    state2 = publish.load_state(cfg)
+    assert state2["production"] == "azkims-20261101-084100"
+    assert state2["fingerprint"] == content_fingerprint(cfg)
 
 
 def test_smoke_check_retries_until_the_deployment_answers():
@@ -391,3 +408,60 @@ def test_fingerprint_follows_song_ranges_and_hand_fixes(cfg):
     assert after_songs != before
     (cfg.data_dir / "manual_fixes.jsonl").write_text("{}\n", encoding="utf-8")
     assert content_fingerprint(cfg) != after_songs
+
+
+def test_smoke_deployment_retries_stats_before_failing():
+    from azkims.publish import smoke_deployment
+
+    class FlakyStats:
+        stats_calls = 0
+
+        def get_json(self, deployment, path, params=None):
+            if path == "/api/stats":
+                self.stats_calls += 1
+                if self.stats_calls == 1:
+                    raise PublishError("cold start")
+                return {"streams": 1}
+            return {"counts": {"match": 1}, "hits": [1]}
+
+    v = FlakyStats()
+    smoke_deployment(v, "https://x", 1, lambda m: None, sleep=lambda s: None)
+    assert v.stats_calls == 2
+
+
+def test_stale_inputs_catches_manual_fixes_songs_whisper_and_web_public(cfg, tmp_path):
+    import os
+    import time
+
+    root = tmp_path / "root"
+    (root / "config").mkdir(parents=True)
+    (root / "web" / "src").mkdir(parents=True)
+    (root / "web" / "public").mkdir(parents=True)
+    (root / "web" / "dist").mkdir(parents=True)
+    old = time.time() - 100
+    for p in [
+        root / "web" / "src" / "App.vue",
+        root / "web" / "public" / "theme.js",
+        root / "web" / "dist" / "index.html",
+    ]:
+        p.write_text("x", encoding="utf-8")
+        os.utime(p, (old, old))
+    os.utime(cfg.dictionary_dir / "a.toml", (old, old))
+    conn = db.connect(cfg.db_path)
+    db.set_meta(conn, "built_at", datetime.fromtimestamp(old + 50, UTC).isoformat())
+    db.set_meta(conn, "included_only", "1")
+    conn.commit()
+    conn.close()
+    assert real_stale_inputs(cfg, root) == []
+
+    (cfg.data_dir / "manual_fixes.jsonl").write_text("{}\n", encoding="utf-8")
+    (cfg.data_dir / "songs").mkdir()
+    (cfg.data_dir / "songs" / "manual.tsv").write_text("v1\t0:00\t1:00\n", encoding="utf-8")
+    (cfg.data_dir / "whisper" / "out").mkdir(parents=True)
+    (cfg.data_dir / "whisper" / "out" / "v1.json").write_text("[]", encoding="utf-8")
+    (root / "web" / "public" / "theme.js").write_text("y", encoding="utf-8")
+    stale = real_stale_inputs(cfg, root)
+    assert "manual_fixes.jsonl" in stale
+    assert "manual.tsv" in stale
+    assert "v1.json" in stale
+    assert any(s.startswith("web/src") for s in stale)

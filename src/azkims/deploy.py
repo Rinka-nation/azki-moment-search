@@ -58,6 +58,14 @@ def export_slim_db(src: Path, dst: Path) -> None:
     try:
         for t in _DROP_TABLES:
             conn.execute(f"DROP TABLE IF EXISTS {t}")
+        # 公開検索では review 用の (surface, canonical) 索引を使わず、utterance_id 索引だけを使う
+        conn.execute("DROP INDEX IF EXISTS idx_fuzzy_pair")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_fuzzy_utterance ON fuzzy_matches(utterance_id)")
+        conn.execute("DROP INDEX IF EXISTS idx_related_hits")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_related_hits "
+            "ON related_hits(tag, confident, word, utterance_id)"
+        )
         # 検索対象外の配信と、その列の不要な情報を落とす
         conn.executescript(
             f"""

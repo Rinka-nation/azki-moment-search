@@ -304,14 +304,15 @@ def load_candidate_groups(
         )
         if (r["surface"], r["canonical"]) not in held
     ]
-    for g in groups:
-        for r in conn.execute(
-            "SELECT u.video_id, u.start_ms, u.text, s.title FROM fuzzy_matches f "
-            "JOIN utterances u ON u.id = f.utterance_id JOIN streams s ON s.video_id = u.video_id "
-            "WHERE f.surface = ? AND f.canonical = ? ORDER BY f.in_title DESC, u.id LIMIT ?",
-            (g.surface, g.canonical, max_examples),
-        ):
-            g.examples.append(Example(r["video_id"], r["start_ms"], r["text"], r["title"]))
+    if max_examples > 0:
+        for g in groups:
+            for r in conn.execute(
+                "SELECT u.video_id, u.start_ms, u.text, s.title FROM fuzzy_matches f "
+                "JOIN utterances u ON u.id = f.utterance_id JOIN streams s ON s.video_id = u.video_id "
+                "WHERE f.surface = ? AND f.canonical = ? ORDER BY f.in_title DESC, u.id LIMIT ?",
+                (g.surface, g.canonical, max_examples),
+            ):
+                g.examples.append(Example(r["video_id"], r["start_ms"], r["text"], r["title"]))
     return groups
 
 

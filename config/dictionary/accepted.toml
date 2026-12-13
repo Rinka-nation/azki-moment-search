@@ -2108,11 +2108,6 @@ surface = "欲バリス"
 canonical = "ヨクバリス"
 source = "aggressive"
 
-[[hold]]
-surface = "猫ならば行ける"
-canonical = "猫ならばいける"
-source = "aggressive"
-
 [[alias]]
 surface = "糸まる"
 canonical = "イトマル"
@@ -2560,11 +2555,6 @@ canonical = "錦糸堀公園"
 source = "aggressive"
 
 [[hold]]
-surface = "赤いハート"
-canonical = "赤井はあと"
-source = "aggressive"
-
-[[hold]]
 surface = "あずこ"
 canonical = "AZKi"
 source = "aggressive"
@@ -2592,11 +2582,6 @@ source = "aggressive"
 [[hold]]
 surface = "えずき"
 canonical = "AZKi"
-source = "aggressive"
-
-[[hold]]
-surface = "こら先輩"
-canonical = "そら先輩"
 source = "aggressive"
 
 [[hold]]
@@ -2788,11 +2773,6 @@ canonical = "あずきち"
 source = "aggressive"
 
 [[hold]]
-surface = "あれ水晶"
-canonical = "ドレス衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "あんきち"
 canonical = "あずきち"
 source = "aggressive"
@@ -2824,11 +2804,6 @@ canonical = "AZKi"
 source = "aggressive"
 
 [[hold]]
-surface = "しろボタン"
-canonical = "獅白ぼたん"
-source = "aggressive"
-
-[[hold]]
 surface = "すりちゃん"
 canonical = "すいちゃん"
 source = "aggressive"
@@ -2836,11 +2811,6 @@ source = "aggressive"
 [[hold]]
 surface = "すーちゃん"
 canonical = "すいちゃん"
-source = "aggressive"
-
-[[hold]]
-surface = "そう先輩"
-canonical = "そら先輩"
 source = "aggressive"
 
 [[reject]]
@@ -3064,11 +3034,6 @@ canonical = "パサパサこうや"
 source = "aggressive"
 
 [[hold]]
-surface = "サード以上"
-canonical = "3rd衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "ザルさん"
 canonical = "ござるさん"
 source = "aggressive"
@@ -3154,11 +3119,6 @@ canonical = "パサパサこうや"
 source = "aggressive"
 
 [[hold]]
-surface = "ファーストの衣装"
-canonical = "1st衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "フェイスバウンテン"
 canonical = "フェイスマウンテン"
 source = "aggressive"
@@ -3191,11 +3151,6 @@ source = "aggressive"
 [[hold]]
 surface = "ボルケリオン"
 canonical = "ボルケニオン"
-source = "aggressive"
-
-[[hold]]
-surface = "ポカジやり"
-canonical = "ポカジャン"
 source = "aggressive"
 
 [[hold]]
@@ -3274,11 +3229,6 @@ canonical = "開拓者"
 source = "aggressive"
 
 [[hold]]
-surface = "回読者"
-canonical = "開拓者"
-source = "aggressive"
-
-[[hold]]
 surface = "太陽せ"
 canonical = "太陽石"
 source = "aggressive"
@@ -3294,16 +3244,6 @@ canonical = "AZKi"
 source = "aggressive"
 
 [[hold]]
-surface = "届き始め"
-canonical = "轟はじめ"
-source = "aggressive"
-
-[[hold]]
-surface = "快読者"
-canonical = "開拓者"
-source = "aggressive"
-
-[[hold]]
 surface = "恐竜ジ"
 canonical = "恐竜人"
 source = "aggressive"
@@ -3314,11 +3254,6 @@ canonical = "救急スプレー"
 source = "aggressive"
 
 [[hold]]
-surface = "星持ち水星"
-canonical = "星街すいせい"
-source = "aggressive"
-
-[[hold]]
 surface = "時の再派"
 canonical = "時の最果て"
 source = "aggressive"
@@ -3326,11 +3261,6 @@ source = "aggressive"
 [[reject]]
 surface = "木月"
 canonical = "AZKi"
-source = "aggressive"
-
-[[hold]]
-surface = "未来カンパラ"
-canonical = "未来カンパネラ"
 source = "aggressive"
 
 [[alias]]
@@ -3354,16 +3284,6 @@ canonical = "本所七不思議"
 source = "aggressive"
 
 [[hold]]
-surface = "柚ずチョコ"
-canonical = "癒月ちょこ"
-source = "aggressive"
-
-[[hold]]
-surface = "正月以上"
-canonical = "正月衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "水き"
 canonical = "AZKi"
 source = "aggressive"
@@ -3378,24 +3298,9 @@ surface = "消えずの安ド"
 canonical = "消えずの行灯"
 source = "aggressive"
 
-[[hold]]
-surface = "犬神コロナ"
-canonical = "戌神ころね"
-source = "aggressive"
-
-[[hold]]
-surface = "犬神コロネット"
-canonical = "戌神ころね"
-source = "aggressive"
-
 [[reject]]
 surface = "王城"
 canonical = "魔王城"
-source = "aggressive"
-
-[[hold]]
-surface = "知らぬフレア"
-canonical = "不知火フレア"
 source = "aggressive"
 
 [[hold]]
@@ -3411,11 +3316,6 @@ source = "aggressive"
 [[hold]]
 surface = "福ナ洋子"
 canonical = "福永葉子"
-source = "aggressive"
-
-[[hold]]
-surface = "稲中ミュージック"
-canonical = "イノナカミュージック"
 source = "aggressive"
 
 [[reject]]
@@ -3436,21 +3336,6 @@ source = "aggressive"
 [[hold]]
 surface = "蘇りの術"
 canonical = "蘇りの秘術"
-source = "aggressive"
-
-[[hold]]
-surface = "解拓し"
-canonical = "開拓者"
-source = "aggressive"
-
-[[hold]]
-surface = "解拓茶"
-canonical = "開拓者"
-source = "aggressive"
-
-[[hold]]
-surface = "誘いしよう"
-canonical = "3rd衣装"
 source = "aggressive"
 
 [[hold]]
@@ -3491,21 +3376,6 @@ source = "aggressive"
 [[hold]]
 surface = "鈴きち"
 canonical = "あずきち"
-source = "aggressive"
-
-[[hold]]
-surface = "開拓知ら"
-canonical = "開拓者"
-source = "aggressive"
-
-[[hold]]
-surface = "開拓茶"
-canonical = "開拓者"
-source = "aggressive"
-
-[[hold]]
-surface = "開読者"
-canonical = "開拓者"
 source = "aggressive"
 
 [[hold]]
@@ -3591,11 +3461,6 @@ source = "aggressive"
 [[reject]]
 surface = "恐竜"
 canonical = "恐竜人"
-source = "aggressive"
-
-[[hold]]
-surface = "あき先輩"
-canonical = "アキロゼ先輩"
 source = "aggressive"
 
 [[hold]]
@@ -3744,11 +3609,6 @@ canonical = "紫咲シオン"
 source = "aggressive"
 
 [[hold]]
-surface = "紹介しよう"
-canonical = "正月衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "おか先輩"
 canonical = "そら先輩"
 source = "aggressive"
@@ -3761,11 +3621,6 @@ source = "aggressive"
 [[hold]]
 surface = "アズロイド"
 canonical = "アンドロイド"
-source = "aggressive"
-
-[[hold]]
-surface = "アズロベスティイズ"
-canonical = "あずいろ BESTIE DAYS"
 source = "aggressive"
 
 [[hold]]
@@ -4154,11 +4009,6 @@ canonical = "3rd衣装"
 source = "aggressive"
 
 [[hold]]
-surface = "未来カネラ"
-canonical = "未来カンパネラ"
-source = "aggressive"
-
-[[hold]]
 surface = "本じな不思議"
 canonical = "本所七不思議"
 source = "aggressive"
@@ -4264,18 +4114,8 @@ canonical = "赤井はあと"
 source = "aggressive"
 
 [[hold]]
-surface = "あくまで消"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "あち先輩"
 canonical = "そら先輩"
-source = "aggressive"
-
-[[hold]]
-surface = "あと一生"
-canonical = "1st衣装"
 source = "aggressive"
 
 [[hold]]
@@ -4309,11 +4149,6 @@ canonical = "そら先輩"
 source = "aggressive"
 
 [[hold]]
-surface = "あ木先輩"
-canonical = "アキロゼ先輩"
-source = "aggressive"
-
-[[hold]]
 surface = "あ水晶"
 canonical = "1st衣装"
 source = "aggressive"
@@ -4326,11 +4161,6 @@ source = "aggressive"
 [[hold]]
 surface = "いう服ジャーニー"
 canonical = "たらふくジャーニー"
-source = "aggressive"
-
-[[hold]]
-surface = "いかなんかミュージック"
-canonical = "イノナカミュージック"
 source = "aggressive"
 
 [[hold]]
@@ -4519,11 +4349,6 @@ canonical = "3rd衣装"
 source = "aggressive"
 
 [[hold]]
-surface = "さようならヒー"
-canonical = "さよならヒーロー"
-source = "aggressive"
-
-[[hold]]
 surface = "しこ先生"
 canonical = "ちょこ先生"
 source = "aggressive"
@@ -4536,11 +4361,6 @@ source = "aggressive"
 [[hold]]
 surface = "してボタン"
 canonical = "獅白ぼたん"
-source = "aggressive"
-
-[[hold]]
-surface = "しょういしょう"
-canonical = "正月衣装"
 source = "aggressive"
 
 [[hold]]
@@ -4739,11 +4559,6 @@ canonical = "そら先輩"
 source = "aggressive"
 
 [[hold]]
-surface = "ません団長"
-canonical = "マリン船長"
-source = "aggressive"
-
-[[hold]]
 surface = "まちゃんと"
 canonical = "エンチャント"
 source = "aggressive"
@@ -4836,21 +4651,6 @@ source = "aggressive"
 [[hold]]
 surface = "アクシティ"
 canonical = "ラクーンシティ"
-source = "aggressive"
-
-[[hold]]
-surface = "アズベスティデイズ"
-canonical = "あずいろ BESTIE DAYS"
-source = "aggressive"
-
-[[hold]]
-surface = "アズロベスティデズ"
-canonical = "あずいろ BESTIE DAYS"
-source = "aggressive"
-
-[[hold]]
-surface = "アズロベスティレイズ"
-canonical = "あずいろ BESTIE DAYS"
 source = "aggressive"
 
 [[hold]]
@@ -4969,16 +4769,6 @@ canonical = "ねぽらぼマート"
 source = "aggressive"
 
 [[hold]]
-surface = "コワイルエントロピー"
-canonical = "声音エントロピー"
-source = "aggressive"
-
-[[hold]]
-surface = "コ白くマ衣装"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "ゴツゴツ兵"
 canonical = "ゴツゴツやま"
 source = "aggressive"
@@ -4991,11 +4781,6 @@ source = "aggressive"
 [[hold]]
 surface = "サイバーラーク"
 canonical = "サイバーライフ"
-source = "aggressive"
-
-[[hold]]
-surface = "サプラスタークネス"
-canonical = "ラプラス・ダークネス"
 source = "aggressive"
 
 [[hold]]
@@ -5021,11 +4806,6 @@ source = "aggressive"
 [[hold]]
 surface = "スる先輩"
 canonical = "そら先輩"
-source = "aggressive"
-
-[[hold]]
-surface = "スターディリグレッツ"
-canonical = "Starry Regrets"
 source = "aggressive"
 
 [[hold]]
@@ -5066,11 +4846,6 @@ source = "aggressive"
 [[hold]]
 surface = "タラジジャーニー"
 canonical = "たらふくジャーニー"
-source = "aggressive"
-
-[[hold]]
-surface = "チャライカンパネラ"
-canonical = "未来カンパネラ"
 source = "aggressive"
 
 [[hold]]
@@ -5151,11 +4926,6 @@ source = "aggressive"
 [[hold]]
 surface = "ビは先輩"
 canonical = "そら先輩"
-source = "aggressive"
-
-[[hold]]
-surface = "フア衣装"
-canonical = "1st衣装"
 source = "aggressive"
 
 [[hold]]
@@ -5389,18 +5159,8 @@ canonical = "ライブステージ"
 source = "aggressive"
 
 [[hold]]
-surface = "ライブ衣装"
-canonical = "ブライト衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "ライブ通時"
 canonical = "ライブステージ"
-source = "aggressive"
-
-[[hold]]
-surface = "ラストフローティア"
-canonical = "The Last Frontier"
 source = "aggressive"
 
 [[hold]]
@@ -5409,18 +5169,8 @@ canonical = "そら先輩"
 source = "aggressive"
 
 [[hold]]
-surface = "リアルメラン"
-canonical = "リアルメランコリー"
-source = "aggressive"
-
-[[hold]]
 surface = "リア先輩"
 canonical = "そら先輩"
-source = "aggressive"
-
-[[hold]]
-surface = "リエーティングワールド"
-canonical = "Creating world"
 source = "aggressive"
 
 [[hold]]
@@ -5471,11 +5221,6 @@ source = "aggressive"
 [[hold]]
 surface = "中でちゃんと"
 canonical = "ナカヌチャン"
-source = "aggressive"
-
-[[hold]]
-surface = "乾杯しよう"
-canonical = "2nd衣装"
 source = "aggressive"
 
 [[hold]]
@@ -5536,11 +5281,6 @@ source = "aggressive"
 [[hold]]
 surface = "個先輩"
 canonical = "そら先輩"
-source = "aggressive"
-
-[[hold]]
-surface = "先度以上"
-canonical = "2nd衣装"
 source = "aggressive"
 
 [[reject]]
@@ -5611,11 +5351,6 @@ source = "aggressive"
 [[reject]]
 surface = "友情"
 canonical = "魔王城"
-source = "aggressive"
-
-[[hold]]
-surface = "取り何衣装"
-canonical = "オリジン衣装"
 source = "aggressive"
 
 [[hold]]
@@ -5744,21 +5479,6 @@ canonical = "太陽石"
 source = "aggressive"
 
 [[hold]]
-surface = "小悪くマ衣装"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
-surface = "小悪魔な要"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
-surface = "小白衣装"
-canonical = "正月衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "届いたよう"
 canonical = "3rd衣装"
 source = "aggressive"
@@ -5776,11 +5496,6 @@ source = "aggressive"
 [[hold]]
 surface = "岩先輩"
 canonical = "そら先輩"
-source = "aggressive"
-
-[[hold]]
-surface = "川くマ衣装"
-canonical = "小悪魔衣装"
 source = "aggressive"
 
 [[hold]]
@@ -5834,27 +5549,7 @@ canonical = "恐竜人"
 source = "aggressive"
 
 [[hold]]
-surface = "悪くマ衣装"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "悪マ衣書"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
-surface = "悪衣装"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
-surface = "悪魔な衣装"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
-surface = "悪魔以上"
 canonical = "小悪魔衣装"
 source = "aggressive"
 
@@ -5911,11 +5606,6 @@ source = "aggressive"
 [[hold]]
 surface = "時のは果て"
 canonical = "時の最果て"
-source = "aggressive"
-
-[[hold]]
-surface = "時間は一生"
-canonical = "2nd衣装"
 source = "aggressive"
 
 [[hold]]
@@ -5996,31 +5686,6 @@ source = "aggressive"
 [[hold]]
 surface = "月先輩"
 canonical = "そら先輩"
-source = "aggressive"
-
-[[hold]]
-surface = "未カンパネラ"
-canonical = "未来カンパネラ"
-source = "aggressive"
-
-[[hold]]
-surface = "未来カパイラ"
-canonical = "未来カンパネラ"
-source = "aggressive"
-
-[[hold]]
-surface = "未来カパネル"
-canonical = "未来カンパネラ"
-source = "aggressive"
-
-[[hold]]
-surface = "未来カンパラグ"
-canonical = "未来カンパネラ"
-source = "aggressive"
-
-[[hold]]
-surface = "未来パネラ"
-canonical = "未来カンパネラ"
 source = "aggressive"
 
 [[hold]]
@@ -6324,16 +5989,6 @@ canonical = "送り拍子木"
 source = "aggressive"
 
 [[hold]]
-surface = "運命のあきバー"
-canonical = "運命の在処"
-source = "aggressive"
-
-[[hold]]
-surface = "運命リカ"
-canonical = "運命の在処"
-source = "aggressive"
-
-[[hold]]
 surface = "過去のポケモン"
 canonical = "ぽこあポケモン"
 source = "aggressive"
@@ -6371,16 +6026,6 @@ source = "aggressive"
 [[hold]]
 surface = "鉄の鍋"
 canonical = "テツノコウベ"
-source = "aggressive"
-
-[[hold]]
-surface = "鑑定しよう"
-canonical = "2nd衣装"
-source = "aggressive"
-
-[[hold]]
-surface = "鑑定消"
-canonical = "2nd衣装"
 source = "aggressive"
 
 [[hold]]
@@ -6426,11 +6071,6 @@ source = "aggressive"
 [[hold]]
 surface = "開拓ワーク"
 canonical = "開拓者"
-source = "aggressive"
-
-[[hold]]
-surface = "開拓組合"
-canonical = "開拓者組合"
 source = "aggressive"
 
 [[hold]]
@@ -6509,48 +6149,8 @@ canonical = "虎金妃笑虎"
 source = "aggressive"
 
 [[hold]]
-surface = "0規制"
-canonical = "0期生"
-source = "aggressive"
-
-[[hold]]
 surface = "0騎生"
 canonical = "0期生"
-source = "aggressive"
-
-[[hold]]
-surface = "フォロライブ"
-canonical = "ホロライブ"
-source = "aggressive"
-
-[[hold]]
-surface = "ポカジをさ"
-canonical = "ポカジャン"
-source = "aggressive"
-
-[[hold]]
-surface = "このライブ"
-canonical = "ホロライブ"
-source = "aggressive"
-
-[[hold]]
-surface = "ポカジャポカ"
-canonical = "ポカジャン"
-source = "aggressive"
-
-[[hold]]
-surface = "ポカジンさ"
-canonical = "ポカジャン"
-source = "aggressive"
-
-[[hold]]
-surface = "ポカジュア"
-canonical = "ポカジャン"
-source = "aggressive"
-
-[[hold]]
-surface = "ポカジをやり"
-canonical = "ポカジャン"
 source = "aggressive"
 
 [[hold]]
@@ -6606,11 +6206,6 @@ source = "aggressive"
 [[hold]]
 surface = "なんか七不思議"
 canonical = "本所七不思議"
-source = "aggressive"
-
-[[hold]]
-surface = "アイトコントロールマイセルフ"
-canonical = "I can't control myself"
 source = "aggressive"
 
 [[hold]]
@@ -6839,28 +6434,8 @@ canonical = "正月衣装"
 source = "aggressive"
 
 [[hold]]
-surface = "みなミッドソング"
-canonical = "Midnight Song"
-source = "aggressive"
-
-[[hold]]
-surface = "よりメランコリ"
-canonical = "リアルメランコリー"
-source = "aggressive"
-
-[[hold]]
-surface = "小白くマ一緒"
-canonical = "小悪魔衣装"
-source = "aggressive"
-
-[[hold]]
 surface = "せイフェスティバル"
 canonical = "ホライゾンフェスティバル"
-source = "aggressive"
-
-[[hold]]
-surface = "オ曲とコントロールマイセルフ"
-canonical = "I can't control myself"
 source = "aggressive"
 
 [[hold]]
@@ -8670,11 +8245,6 @@ canonical = "午後8時のコーラスソング"
 surface = "いたらカオティックインナーワールド"
 canonical = "Chaotic inner world"
 
-[[hold]]
-surface = "カオティックインナーワー"
-canonical = "Chaotic inner world"
-
-# スパちゃん: スパチャンのことが多いので、スバルの話題の近くでだけ（2026-10-31 ユーザー指摘）
 [[alias]]
 surface = "スパちゃん"
 canonical = "スバちゃん"

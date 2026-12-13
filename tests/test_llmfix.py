@@ -160,3 +160,35 @@ def test_broken_propagated_rows_are_dropped_not_fatal(tmp_path):
     assert fixes == {("v9", 4000): [("一覧", "一蘭")]}
     assert stats.propagated == 1
     assert stats.dropped == {"JSON でない": 1, "横展開の行に wrong・fix・start_ms が無い": 2}
+
+
+def test_empty_wrong_and_non_dict_rows_are_safely_dropped(tmp_path):
+    _write_chunk(
+        tmp_path,
+        "c1",
+        "v1",
+        [(1000, "博多の一覧にしかない")],
+        [
+            {"n": 1, "wrong": "一覧", "fix": "一蘭"},
+            {"n": True, "wrong": "一覧", "fix": "一蘭"},
+        ],
+    )
+    out_file = tmp_path / "out" / "c1.jsonl"
+    out_file.write_text(out_file.read_text(encoding="utf-8") + "\n[1, 2]\n", encoding="utf-8")
+    prop = tmp_path / "prop" / "out"
+    prop.mkdir(parents=True)
+    (prop / "v9.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps({"wrong": "", "fix": "危険", "start_ms": 1000}, ensure_ascii=False),
+                json.dumps({"wrong": "同じ", "fix": "同じ", "start_ms": 1000}, ensure_ascii=False),
+                json.dumps({"wrong": "一覧", "fix": "一蘭", "start_ms": True}, ensure_ascii=False),
+                json.dumps({"wrong": "一覧", "fix": "一蘭", "start_ms": 2000}, ensure_ascii=False),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    fixes, stats = load_fixes(tmp_path)
+    assert fixes == {("v1", 1000): [("一覧", "一蘭")], ("v9", 2000): [("一覧", "一蘭")]}
+    assert stats.used == 2
+    assert stats.propagated == 1

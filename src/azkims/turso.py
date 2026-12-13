@@ -78,7 +78,7 @@ class TursoConnection:
     def __init__(
         self, url: str, token: str, budget: float = REQUEST_BUDGET_SECONDS, clock=time.monotonic
     ):
-        self._host = urlsplit(url.replace("libsql://", "https://")).netloc
+        self._host = urlsplit(url.strip().replace("libsql://", "https://")).netloc
         self._token = token
         self._clock = clock
         self._deadline = clock() + budget
@@ -96,8 +96,10 @@ class TursoConnection:
             left = self._remaining()
             if self._http is None:
                 self._http = http.client.HTTPSConnection(self._host, timeout=left)
-            elif self._http.sock is not None:
-                self._http.sock.settimeout(left)
+            else:
+                self._http.timeout = left
+                if self._http.sock is not None:
+                    self._http.sock.settimeout(left)
             try:
                 self._http.request(
                     "POST",
@@ -116,18 +118,29 @@ class TursoConnection:
                     raise TursoError(f"Turso に接続できません: {type(e).__name__}") from e
                 continue
             if response.status != 200:
+                self.close()
                 raise TursoError(f"Turso の応答が HTTP {response.status} でした: {data[:200]!r}")
-            return json.loads(data)
+            try:
+                return json.loads(data)
+            except json.JSONDecodeError as e:
+                self.close()
+                raise TursoError("Turso の応答を解析できません") from e
         raise AssertionError("unreachable")
 
     def execute(self, sql: str, params=()) -> Cursor:
         stmt = {"sql": sql, "args": [encode_arg(p) for p in params]}
         requests = [{"type": "execute", "stmt": stmt}, {"type": "close"}]
         reply = self._post(json.dumps({"requests": requests}).encode())
-        first = reply["results"][0]
-        if first["type"] != "ok":
+        try:
+            first = reply["results"][0]
+        except (KeyError, IndexError, TypeError) as e:
+            raise TursoError("Turso の応答形式が不正です") from e
+        if first.get("type") != "ok":
             raise TursoError(f"SQL を実行できません: {str(first.get('error'))[:200]}")
-        return Cursor(decode_result(first["response"]["result"]))
+        try:
+            return Cursor(decode_result(first["response"]["result"]))
+        except (KeyError, TypeError) as e:
+            raise TursoError("Turso の結果形式が不正です") from e
 
     def close(self) -> None:
         if self._http is not None:

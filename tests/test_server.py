@@ -756,3 +756,134 @@ def test_local_serve_refuses_unknown_host(service):
         make_handler(service), "/api/stats", {"Host": "azki-moment-search.vercel.app"}
     )
     assert status == 200
+
+
+def test_cursor_validation_and_max_limit(service):
+    from azkims.server import MAX_CURSOR
+
+    for bad in ("abc", "-1", "x-1", "xx1", str(MAX_CURSOR + 1), f"x{MAX_CURSOR + 1}"):
+        with pytest.raises(ApiError):
+            service.search({"q": "開拓者", "cursor": bad})
+    hits, nxt = _page(lambda n, o: list(range(n)), None, str(MAX_CURSOR), 20)
+    assert len(hits) == 20 and nxt is None
+
+
+def test_unknown_query_param_returns_400(service):
+    from azkims.server import make_handler
+
+    handler = make_handler(service)
+    status, headers, body = _get(handler, "/api/search?q=%E9%96%8B%E6%8B%93%E8%80%85&_t=123")
+    assert status == 400 and "不明なパラメータ" in body["error"]
+    assert headers["Cache-Control"] == "no-store"
+    status, _, _ = _get(handler, "/api/stats?bust=1")
+    assert status == 400
+    # Vercel rewrite 用の route パラメータは引き続き通る
+    status, _, body = _get(handler, "/api/index?route=stats")
+    assert status == 200 and body["streams"] >= 0
+
+
+def test_invalid_video_id_word_and_reversed_dates(service):
+    with pytest.raises(ApiError):
+        service.context({"video_id": "bad/id", "ms": "0"})
+    with pytest.raises(ApiError):
+        service.search({"q": "開拓者", "word": "あ" * 101})
+    with pytest.raises(ApiError):
+        service.search({"q": "開拓者", "from": "2026-10-20", "to": "2026-10-10"})
+
+
+def test_immutable_service_caches_stats_members_and_meta(service):
+    immutable_svc = SearchService(service.cfg, immutable=True)
+    immutable_svc.converter = service.converter
+    calls = 0
+    original = immutable_svc._connect
+
+    def counted():
+        nonlocal calls
+        calls += 1
+        return original()
+
+    immutable_svc._connect = counted
+    s1 = immutable_svc.stats()
+    s2 = immutable_svc.stats()
+    assert s1 == s2 and calls == 1
+    m1 = immutable_svc.members()
+    m2 = immutable_svc.members()
+    assert m1 == m2 and calls == 2
+
+
+def test_fuzzy_matches_uses_utterance_id_index(service):
+    import sqlite3
+
+    conn = sqlite3.connect(service.cfg.db_path)
+    plan = [
+        r[3]
+        for r in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT utterance_id, surface, canonical, distance "
+            "FROM fuzzy_matches WHERE utterance_id IN (1, 2)"
+        )
+    ]
+    conn.close()
+    assert any("idx_fuzzy_utterance" in detail for detail in plan), plan
+
+
+def test_backup_data_excludes_audio_env_and_sqlite(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "backup_data", PROJECT_ROOT / "scripts" / "backup_data.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+
+    (tmp_path / "whisper" / "audio").mkdir(parents=True)
+    (tmp_path / "whisper" / "out").mkdir(parents=True)
+    (tmp_path / "captions").mkdir()
+    (tmp_path / "whisper" / "audio" / "v1.m4a").write_bytes(b"audio")
+    (tmp_path / "whisper" / "out" / "v1.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "captions" / ".env.local").write_text("SECRET=1", encoding="utf-8")
+    (tmp_path / "captions" / "tmp.sqlite").write_bytes(b"db")
+    (tmp_path / "captions" / "v1.ja.json3").write_text("{}", encoding="utf-8")
+    picked = {p.relative_to(tmp_path).as_posix() for p in mod.files(tmp_path)}
+    assert picked == {"captions/v1.ja.json3", "whisper/out/v1.json"}
+
+
+def test_append_review_decision_dedupes_and_clears_promoted_hold(tmp_path):
+    import tomllib
+
+    from azkims.dictionary import ACCEPTED_FILE, append_review_decision, dedupe_accepted
+
+    append_review_decision(tmp_path, "hold", "赤いハート", "赤井はあと")
+    append_review_decision(tmp_path, "hold", "赤いハート", "赤井はあと")
+    data = tomllib.loads((tmp_path / ACCEPTED_FILE).read_text(encoding="utf-8"))
+    assert len(data.get("hold", [])) == 1
+
+    append_review_decision(tmp_path, "alias", "赤いハート", "赤井はあと")
+    data = tomllib.loads((tmp_path / ACCEPTED_FILE).read_text(encoding="utf-8"))
+    assert data.get("hold", []) == []
+    assert len(data.get("alias", [])) == 1
+
+    # 手書き等で混ざった重複も dedupe_accepted で除去できる
+    p = tmp_path / ACCEPTED_FILE
+    p.write_text(
+        p.read_text(encoding="utf-8")
+        + '\n[[hold]]\nsurface = "赤いハート"\ncanonical = "赤井はあと"\n',
+        encoding="utf-8",
+    )
+    assert dedupe_accepted(tmp_path) == 1
+    assert tomllib.loads(p.read_text(encoding="utf-8")).get("hold", []) == []
+
+
+def test_reclassify_single_video_keeps_included_only_when_unchanged(service):
+    from azkims.pipeline import reclassify
+    from azkims.search import INCLUDED_ONLY
+
+    conn = db.connect(service.cfg.db_path)
+    db.set_meta(conn, INCLUDED_ONLY, "1")
+    conn.commit()
+    reclassify(conn, service.cfg, video_id="v1")
+    assert db.get_meta(conn, INCLUDED_ONLY) == "1"
+    conn.execute("UPDATE streams SET availability = 'subscriber_only' WHERE video_id = 'v1'")
+    reclassify(conn, service.cfg, video_id="v1")
+    assert db.get_meta(conn, INCLUDED_ONLY) is None
+    conn.close()

@@ -464,7 +464,11 @@ JS に移す手間から、Python のまま Vercel で動かすことにした�
     タブの切り替えでも数え直す。さらに読み込むは表示中の条件で続きを取る（2026-11-14、ISS-17。以前は書きかけの語のまま
     タブを押すと、結果は新しい語なのに件数が前の検索のままだった）
   - 続きは応答の `cursor` を渡して取る（無ければ null）。本体の位置 `"20"` か、タイムスタンプ・もしかして の
-    本体の後ろに続ける関連語の一致の位置 `"x5"`。1 件多く取って続きの有無を知るので、件数は数えない
+    本体の後ろに続ける関連語の一致の位置 `"x5"`。1 件多く取って続きの有無を知るので、件数は数えない。
+    大量の `OFFSET` による読み取り枯渇を防ぐため、`cursor` は `2,000`（`server.MAX_CURSOR`）までとし、
+    範囲外・非数値は 400。また CDN キャッシュの素通り（ランダムなパラメータ付加）を防ぐため、
+    各 `/api/*` で許可していないクエリパラメータは 400 で断る（2026-12-13）。`word` は 100 文字まで、
+    `from > to` や不正な `video_id` も 400
   hit: `kind(caption|timestamp), id, video_id, title, upload_date, sec, ms, timestamp, url, text,
   text_raw, label, tier, candidates[], quotes[]`
 - `GET /api/context?video_id&ms` → 前後 30 秒の発言
@@ -619,8 +623,12 @@ Cloudflare より先に Vercel を試す。当時は Turso が SQLite の FTS5 �
   開拓者 19,937 → 14,427 / 配信 15,078 → 11,518 / ぺこら 5,813 → 3,494 / **おもった 12,737 → 16,980（増えた）**。
   さらに読み込む ある 229,623 → 135。おもった は一致の大半（3,025 件のうち 2,963 件）が読みの部分一致で、その発言ごとに索引を 1 行引く分が
   増えた（以前はその読みの一致 60 件を 1 回読むだけ）。件数ではこの分も 1 万件までなので上限がある。
-  減らないもの（ISS-25、見込み・未測定）: 2 文字の語を含む複数の語（語ごとの一致を一時表に全部読む）、タグとよく出る語（関連語の件数ごとに
-  よく出る語の一致を全部読む）、古い順・もしかして・スパチャ読みのタブ（全部読んで並べ替える）、一致の少ない配信タイトル・日付の絞り込み
+  減らないもの（ISS-25、見込み・未測定）: 2 文字の語だけの複数語、古い順・もしかしてタブ（全部読んで並べ替える）、一致の少ない配信タイトル・日付の絞り込み
+- 2026-12-13 の追加最適化（ISS-25 の一部解消＋インデックス・キャッシュ）:
+  - 関連語検索（`_related_from`）の `_matching_sql` サブクエリ展開を廃止し、`related_hits` で絞った行に対して 3 文字以上の語は `utterances` の各列を `instr()` で直接照合、2 文字の語は `reading_words_fts` の `rowid` 集合のみを引く形に変更。`included_only` かつ絞り込み無しのカウントでは `streams`（`confident=1` かつ追加語無しなら `utterances` も）結合を省略。実 DB（602 配信）で結果 100% 一致・`天音かなた ありがとう` 223.6ms → 22.7ms（一時表展開 94,509 行を撤廃）、`天音かなた ある` 415.8ms → 73.7ms（163,630 行撤廃）、`さくらみこ いや` 344.9ms → 61.9ms（130,628 行撤廃）
+  - 2 文字語を含む複数語（3 文字以上の語が 1 つ以上ある場合）も `utterances_fts` をドライバにして `rowid` 順早期打ち切りを有効化、`readout` タブ（tier 固定）も `u.text_kept IS NOT NULL` と `rowid` 順早期打ち切りに対応、高速パスでの `tier_sql` 二重評価を解消。実 DB で `ある 開拓者` 216.6ms → 51.6ms、`開拓者 いや` 101.3ms → 46.5ms、`おもった` 160.2ms → 104.4ms、`readout ありがとう` 63.6ms → 9.5ms（件数 100% 一致）
+  - `fuzzy_matches(utterance_id)` に `idx_fuzzy_utterance`（毎検索の 3,168 行フルスキャン解消）、`related_hits` を `(tag, confident, word, utterance_id)` のカバリング索引に拡張（公開 DB 作成時は不要な `idx_fuzzy_pair` を削除）
+  - `SearchService(immutable=True)` で `meta`（`included_only` / `utterance_order` を 1 SQL で取得）・`stats()`（`COUNT`/`MIN`/`MAX` を 1 SQL 化）・`members()` をメモリキャッシュし、ウォーム時の不要な Turso 往復を削減
 - 手順: `azkims bundle-vercel --turso --turso-export` → `data/turso_upload.sqlite` を Turso の画面からアップロード →
   Read Only のトークンを発行 → Vercel の Preview に `TURSO_URL` / `TURSO_TOKEN` を登録 → `deploy/` で `vercel deploy`。
   `vercel deploy` はリポジトリの最新のコミットの作者も送る。作者は GitHub のアカウントに登録した本当のアドレスにする

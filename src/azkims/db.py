@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS related_hits (
     utterance_id INTEGER NOT NULL REFERENCES utterances(id),
     confident    INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_related_hits ON related_hits(tag, confident, word);
+CREATE INDEX IF NOT EXISTS idx_related_hits ON related_hits(tag, confident, word, utterance_id);
 
 CREATE TABLE IF NOT EXISTS related_ts_hits (
     tag       TEXT NOT NULL,
@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS fuzzy_matches (
     in_title     INTEGER NOT NULL    -- 配信タイトルにその語が出ていたか
 );
 CREATE INDEX IF NOT EXISTS idx_fuzzy_pair ON fuzzy_matches(surface, canonical);
+CREATE INDEX IF NOT EXISTS idx_fuzzy_utterance ON fuzzy_matches(utterance_id);
 
 -- タイムスタンプコメントの各行（人が書いた文章。自動字幕とは別の層）
 CREATE TABLE IF NOT EXISTS ts_entries (

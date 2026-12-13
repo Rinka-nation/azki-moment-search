@@ -149,6 +149,8 @@ class VercelCli:
         self._npx = shutil.which("npx")
 
     def _run(self, args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+        if not self._npx:
+            raise PublishError("npx が見つかりません（Node.js を確認してください）")
         done = subprocess.run(
             [self._npx, "--yes", VERCEL_CLI, *args],
             check=False,
@@ -172,10 +174,12 @@ class VercelCli:
 
     def _deploy(self, args: list[str]) -> str:
         done = self._run(["deploy", *args, "--yes"])
-        found = re.search(r"https://[a-z0-9-]+\.vercel\.app", done.stdout + done.stderr)
-        if not found:
+        urls = re.findall(r"https://[a-z0-9-]+\.vercel\.app", done.stdout) or re.findall(
+            r"https://[a-z0-9-]+\.vercel\.app", done.stderr
+        )
+        if not urls:
             raise PublishError("デプロイ先の URL を読み取れません")
-        return found.group(0)
+        return urls[-1]
 
     def deploy_preview(self) -> str:
         return self._deploy([])
@@ -197,7 +201,11 @@ class VercelCli:
                     file = Path(tmp) / str(i)
                     file.write_text(value, encoding="utf-8")
                     args += ["--data-urlencode", f"{key}@{file}"]
-            return json.loads(self._run(args).stdout)
+            out = self._run(args).stdout
+            try:
+                return json.loads(out)
+            except json.JSONDecodeError as e:
+                raise PublishError(f"デプロイ先の応答が JSON ではありません: {out[:120]!r}") from e
 
     def set_alias(self, deployment: str, alias: str) -> None:
         self._run(["alias", "set", deployment, alias])
@@ -228,11 +236,26 @@ def _input_files(cfg: Config, root: Path = PROJECT_ROOT) -> list[Path]:
 CONFIG_FILES = ("oshi_marks.toml", "config.toml", "config.example.toml")
 
 
+def _data_input_files(cfg: Config) -> list[Path]:
+    """build の結果を決める data/ 配下の入力ファイル（manual_fixes, songs, whisper）。"""
+    files: list[Path] = []
+    manual = cfg.data_dir / "manual_fixes.jsonl"
+    if manual.exists():
+        files.append(manual)
+    songs_dir = cfg.data_dir / "songs"
+    if songs_dir.exists():
+        files += sorted(p for p in songs_dir.glob("*") if p.is_file())
+    whisper_dir = cfg.data_dir / "whisper" / "out"
+    if whisper_dir.exists():
+        files += sorted(whisper_dir.glob("*.json"))
+    return files
+
+
 def stale_inputs(cfg: Config, root: Path = PROJECT_ROOT) -> list[str]:
     """DB を作った後に直された入力。publish は build をしないので、build し忘れた DB を公開しないために見る。
 
     週 1 回の実行（daily.sh）は build の直後に publish するので、ここに引っかかるのは手で直したときだけ。
-    画面は web/dist を公開するので、web/src が web/dist より新しければ npm run build のし忘れ。
+    画面は web/dist を公開するので、web/src・web/public・web/index.html が web/dist より新しければ npm run build のし忘れ。
     """
     with closing(sqlite3.connect(f"file:{cfg.db_path}?mode=ro", uri=True)) as conn:
         row = conn.execute("SELECT value FROM meta WHERE key = 'built_at'").fetchone()
@@ -243,17 +266,27 @@ def stale_inputs(cfg: Config, root: Path = PROJECT_ROOT) -> list[str]:
     if not included:
         return ["配信の除外（sync の後に build されていません）"]
     built = datetime.fromisoformat(row[0]).timestamp()
-    inputs = _input_files(cfg, root) + sorted((cfg.data_dir / "llm").glob("**/out/*.jsonl"))
+    inputs = (
+        _input_files(cfg, root)
+        + _data_input_files(cfg)
+        + sorted((cfg.data_dir / "llm").glob("**/out/*.jsonl"))
+    )
     inputs += sorted(cfg.comments_dir.glob("*.json")) + sorted(cfg.captions_dir.glob("*"))
     # built_at は秒単位で切り捨てているので 1 秒の余裕を見る
     stale = [p.name for p in inputs if p.stat().st_mtime > built + 1]
     dist = root / "web" / "dist" / "index.html"
-    src = [
+    web_sources = [
         p
         for p in (root / "web" / "src").rglob("*")
         if p.is_file() and not p.name.endswith(".spec.ts")
     ]
-    if dist.exists() and src and max(p.stat().st_mtime for p in src) > dist.stat().st_mtime:
+    web_public = root / "web" / "public"
+    if web_public.exists():
+        web_sources += [p for p in web_public.rglob("*") if p.is_file()]
+    web_index = root / "web" / "index.html"
+    if web_index.is_file():
+        web_sources.append(web_index)
+    if dist.exists() and web_sources and max(p.stat().st_mtime for p in web_sources) > dist.stat().st_mtime:
         stale.append("web/src（npm run build で web/dist を作り直してください）")
     return stale
 
@@ -278,15 +311,10 @@ def content_fingerprint(cfg: Config) -> str:
         digest.update(path.read_bytes())
     for path in _input_files(cfg):
         digest.update(path.read_bytes())
-    # 手で直した字幕と歌の区間も build の結果を変える（入れていなかったので、区間を足しても公開されなかった。2026-11-19）
-    data_inputs = [cfg.data_dir / "manual_fixes.jsonl"]
-    data_inputs += sorted(p for p in (cfg.data_dir / "songs").glob("*") if p.is_file())
-    # Whisper で文字にした配信（自動字幕が無い配信。whisper.py）
-    data_inputs += sorted((cfg.data_dir / "whisper" / "out").glob("*.json"))
-    for path in data_inputs:
-        if path.exists():
-            digest.update(path.name.encode())
-            digest.update(path.read_bytes())
+    # 手で直した字幕・歌の区間・Whisper 文字起こしも build の結果を変える（stale_inputs と同じ列挙を使う）
+    for path in _data_input_files(cfg):
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
     llm = cfg.data_dir / "llm"
     code = [PROJECT_ROOT / "src" / "azkims", PROJECT_ROOT / "vercel", PROJECT_ROOT / "web" / "dist"]
     for root, pattern in [(llm / "out", "*.jsonl"), (llm / "prop" / "out", "*.jsonl")] + [
@@ -369,7 +397,20 @@ def verify_database(cfg: Config, url: str, token: str, log, sleep=time.sleep) ->
 def smoke_deployment(
     vercel: VercelCli, deployment: str, streams: int, log, sleep=time.sleep
 ) -> None:
-    stats = vercel.get_json(deployment, "/api/stats")
+    stats: dict | None = None
+    for attempt in range(1, VERIFY_ATTEMPTS + 1):
+        try:
+            got = vercel.get_json(deployment, "/api/stats")
+            if isinstance(got, dict) and "streams" in got:
+                stats = got
+                break
+        except (KeyError, TypeError, ValueError, PublishError):
+            pass
+        if attempt == VERIFY_ATTEMPTS:
+            raise PublishError("デプロイ先の確認に失敗しました: /api/stats")
+        log(f"  デプロイ先の応答待ち（/api/stats、{attempt} 回目）…")
+        sleep(RETRY_WAIT_SECONDS)
+    assert stats is not None
     if stats.get("streams") != streams:
         raise PublishError(f"配信数が違います: {stats.get('streams')} != {streams}")
     for label, params, ok in SMOKE_CHECKS:
@@ -401,7 +442,8 @@ def publish(
     """入れ替えたら True、中身が変わっていなければ何もせず False。"""
     state = load_state(cfg)
     fingerprint = content_fingerprint(cfg)
-    if not force and state.get("fingerprint") == fingerprint:
+    production_synced = "production" not in state or state["production"] == state.get("name")
+    if not force and state.get("fingerprint") == fingerprint and production_synced:
         log("公開中の DB と中身が同じなので、入れ替えません")
         return False
 
@@ -417,7 +459,7 @@ def publish(
     streams = len(ids)
     _check_removed_streams(cfg, state, ids)
 
-    name = f"azkims-{now():%Y%m%d-%H%M}"
+    name = f"azkims-{now():%Y%m%d-%H%M%S}"
     log(f"Turso に {name} を作成してアップロード中…")
     hostname = platform.create_for_upload(name)
     try:
@@ -425,7 +467,7 @@ def publish(
         platform.upload(hostname, write_token, upload)
         read_token = platform.mint_token(name, read_only=True, expiration="never")
         url = f"libsql://{hostname}"
-        verify_database(cfg, url, read_token, log)
+        verify_database(cfg, url, read_token, log, sleep=sleep)
 
         bundle_vercel(cfg, log, remote_db=True)
         vercel.set_env("TURSO_URL", url)
@@ -440,11 +482,12 @@ def publish(
         raise
 
     old = {state.get("name"), state.get("production")} - {None, name}
+    # 本番切り替えが終わるまで fingerprint は前回のまま残す（本番だけ失敗したときに次回スキップされないように）
     new_state = {
         "name": name,
         "streams": streams,
         "stream_ids": sorted(ids),
-        "fingerprint": fingerprint,
+        "fingerprint": state.get("fingerprint"),
         "deployment": deployment,
         "production": state.get("production"),
     }
@@ -474,7 +517,15 @@ def publish(
                 f"本番の切り替えに失敗しました。本番は前の DB（{state.get('production')}）のままです"
             )
         raise
-    _save_state(cfg, {**new_state, "production": name, "production_deployment": production})
+    _save_state(
+        cfg,
+        {
+            **new_state,
+            "fingerprint": fingerprint,
+            "production": name,
+            "production_deployment": production,
+        },
+    )
     log(f"本番を切り替えました: {PRODUCTION_URL}（配信 {streams} 本）")
     for db_name in sorted(old):
         _delete_quietly(platform, db_name, log)
@@ -502,7 +553,10 @@ def report_deployments(vercel: VercelCli, log) -> int | None:
 
 
 def _save_state(cfg: Config, state: dict) -> None:
-    _state_path(cfg).write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    path = _state_path(cfg)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _delete_quietly(platform: TursoPlatform, name: str, log) -> None:

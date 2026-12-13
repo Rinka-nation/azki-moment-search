@@ -159,6 +159,21 @@ def normalize_names(wrong: str, fix: str, reason: str, names: dict[str, tuple[st
     return fix
 
 
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _parse_fix_pair(r: dict) -> tuple[str, str] | None:
+    wrong, fix = r.get("wrong"), r.get("fix")
+    if not isinstance(wrong, str) or not isinstance(fix, str):
+        return None
+    wrong = wrong.replace("\n", "")
+    fix = fix.replace("\n", "")
+    if not wrong or not fix or fix == wrong:
+        return None
+    return wrong, fix
+
+
 def load_fixes(
     llm_dir: Path,
     names: dict[str, tuple[str, str]] | None = None,
@@ -172,13 +187,21 @@ def load_fixes(
     for line in manifest.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        chunk = json.loads(line)
-        out = llm_dir / "out" / f"{chunk['name']}.jsonl"
-        if not out.exists():
+        try:
+            chunk = json.loads(line)
+        except json.JSONDecodeError:
+            stats.drop("manifest が JSON でない")
             continue
-        text = (llm_dir / "in" / f"{chunk['name']}.txt").read_text(encoding="utf-8")
+        if not isinstance(chunk, dict) or not chunk.get("name") or not chunk.get("video_id"):
+            stats.drop("manifest の行が不正")
+            continue
+        out = llm_dir / "out" / f"{chunk['name']}.jsonl"
+        in_file = llm_dir / "in" / f"{chunk['name']}.txt"
+        if not out.exists() or not in_file.exists():
+            continue
+        text = in_file.read_text(encoding="utf-8")
         utts = {int(m[1]): m[2] for m in _LINE.finditer(text)}
-        starts = chunk["start_ms"]
+        starts = chunk.get("start_ms") or []
         for row in out.read_text(encoding="utf-8").splitlines():
             if not row.strip():
                 continue
@@ -188,15 +211,24 @@ def load_fixes(
             except json.JSONDecodeError:
                 stats.drop("JSON でない")
                 continue
-            n, n_end = r.get("n"), r.get("n_end") or r.get("n")
-            wrong = (r.get("wrong") or "").replace("\n", "")
-            fix = (r.get("fix") or "").replace("\n", "")
-            if not isinstance(n, int) or not isinstance(n_end, int) or not wrong:
+            if not isinstance(r, dict):
+                stats.drop("オブジェクトでない")
+                continue
+            n = r.get("n")
+            n_end = r.get("n_end") if r.get("n_end") is not None else n
+            if not _is_int(n) or not _is_int(n_end):
                 stats.drop("番号か wrong が無い")
                 continue
-            if not fix or fix == wrong:
-                stats.drop("修正が無い")
+            pair = _parse_fix_pair(r)
+            if pair is None:
+                wrong_raw = r.get("wrong")
+                stats.drop(
+                    "番号か wrong が無い"
+                    if not isinstance(wrong_raw, str) or not wrong_raw.replace("\n", "")
+                    else "修正が無い"
+                )
                 continue
+            wrong, fix = pair
             if members and swaps_member(wrong, fix, members):
                 stats.drop("ホロメンの呼び名を別の人に変える")
                 continue
@@ -222,11 +254,15 @@ def load_fixes(
             except json.JSONDecodeError:
                 stats.drop("JSON でない")
                 continue
-            r = r if isinstance(r, dict) else {}
-            wrong, fix, start = r.get("wrong"), r.get("fix"), r.get("start_ms")
-            if not isinstance(wrong, str) or not isinstance(fix, str) or not isinstance(start, int):
+            if not isinstance(r, dict):
                 stats.drop("横展開の行に wrong・fix・start_ms が無い")
                 continue
+            start = r.get("start_ms")
+            pair = _parse_fix_pair(r)
+            if pair is None or not _is_int(start):
+                stats.drop("横展開の行に wrong・fix・start_ms が無い")
+                continue
+            wrong, fix = pair
             if members and swaps_member(wrong, fix, members):
                 stats.drop("ホロメンの呼び名を別の人に変える")
                 continue

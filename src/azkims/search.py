@@ -352,9 +352,14 @@ _SURFACE_COLS = "{text text_fuzzy text_orig text_ai}"
 UTTERANCE_ORDER = "upload_date DESC, video_id, start_ms"
 
 
+def _is_fts_term(t: SearchTerm) -> bool:
+    """utterances_fts の trigram 索引だけで引ける語（3 文字以上の表記か読みで、2 文字読みを含まない）。"""
+    return bool(_fts_arms(t, _SURFACE_COLS)) and not 0 < len(t.reading) < TRIGRAM
+
+
 def _use_match(terms: list[SearchTerm]) -> bool:
     """全部の語を utterances_fts の MATCH 1 回で引けるか（3 文字以上の表記か読み）。"""
-    return all(_fts_arms(t, _SURFACE_COLS) and not 0 < len(t.reading) < TRIGRAM for t in terms)
+    return all(_is_fts_term(t) for t in terms)
 
 
 def _words_only(t: SearchTerm) -> bool:
@@ -365,10 +370,14 @@ def _words_only(t: SearchTerm) -> bool:
 def _driver(terms: list[SearchTerm]) -> str | None:
     """一致を発言の番号順に 1 行ずつ出す索引。LIMIT を付けると、一致を全部読まずにそこで止まる。
 
-    全部の語を utterances_fts の MATCH 1 回で引けるときと、語が 1 つで語単位の読み索引だけで引けるとき。
-    それ以外（2 文字の語を含む複数の語）は、語ごとの索引の一致を一時表に全部読んでから突き合わせる。
+    3 文字以上の語を含む検索は utterances_fts をドライバにし（残りの 2 文字語は語索引で絞る）、
+    2 文字の語 1 つだけのときは reading_words_fts をドライバにする。
     """
-    if _use_match(terms):
+    if any(_is_fts_term(t) for t in terms) and all(
+        _is_fts_term(t)
+        or _index_condition(t, "u.id", "utterances_fts", _SURFACE_COLS, "reading_words_fts")
+        for t in terms
+    ):
         return "utterances_fts"
     if len(terms) == 1 and _words_only(terms[0]):
         return "reading_words_fts"
@@ -379,70 +388,32 @@ def _driver(terms: list[SearchTerm]) -> str | None:
 INCLUDED_ONLY = "included_only"
 
 
-def _included_only(conn: sqlite3.Connection) -> bool:
+def read_meta(conn: sqlite3.Connection) -> dict[str, str]:
+    """検索の最適化に使う meta の値を 1 クエリでまとめて読む。"""
+    return {
+        r[0]: r[1]
+        for r in conn.execute(
+            "SELECT key, value FROM meta WHERE key IN (?, 'utterance_order')",
+            (INCLUDED_ONLY,),
+        ).fetchall()
+    }
+
+
+def _included_only(conn: sqlite3.Connection, meta: dict[str, str] | None = None) -> bool:
+    if meta is not None:
+        return meta.get(INCLUDED_ONLY) == "1"
     row = conn.execute("SELECT value FROM meta WHERE key = ?", (INCLUDED_ONLY,)).fetchone()
     return bool(row) and row[0] == "1"
 
 
-def _ordered_ids(conn: sqlite3.Connection) -> bool:
+def _ordered_ids(conn: sqlite3.Connection, meta: dict[str, str] | None = None) -> bool:
+    if meta is not None:
+        return meta.get("utterance_order") == UTTERANCE_ORDER
     row = conn.execute("SELECT value FROM meta WHERE key = 'utterance_order'").fetchone()
     return bool(row) and row[0] == UTTERANCE_ORDER
 
 
-def _matching_sql(
-    terms: list[SearchTerm],
-    title: str | None,
-    date_from: str | None,
-    date_to: str | None,
-    tier_range: tuple[int, int] | None = None,
-    streams: bool = True,
-) -> tuple[str, list]:
-    """Rows matching all terms at any tier, with `tier` and `rank_score` columns.
-
-    tier_range を渡すと、その tier だけに WHERE で絞る（外側で包まずに並べ替えるとき用）。
-    streams=False なら配信と結合しない（title と upload_date は NULL）。外した配信の発言が無い DB で、
-    配信の絞り込みが無いときだけ使う。一致 1 件ごとに配信の行を読む分が減る。
-    """
-    params: list = []
-    where: list[str] = ["s.excluded_reason IS NULL"] if streams else ["1"]
-
-    surface_cols = _SURFACE_COLS
-    driver = _driver(terms)
-    use_match = driver == "utterances_fts"
-    conditions = [
-        _index_condition(t, "u.id", "utterances_fts", surface_cols, "reading_words_fts")
-        for t in terms
-    ]
-    use_index = driver is None and all(conditions)
-    if use_match:
-        expr = ["(" + " OR ".join(_fts_arms(t, surface_cols)) + ")" for t in terms]
-        where.append("utterances_fts MATCH ?")
-        params.append(" AND ".join(expr))
-    elif driver:
-        # 2 文字の語 1 つ（ある、いや）は語単位の読み索引から順に読む。以前は IN (SELECT ...) で一致を一時表に
-        # 全部読んでいて（ある 39,833 行）、件数の上限や LIMIT を付けても止まらなかった（ISS-23）
-        where.append(f"{driver} MATCH ?")
-        params.append(_phrase(terms[0].reading) + " *")
-    elif use_index:
-        for sql, values in conditions:
-            where.append(sql)
-            params += values
-    else:
-        for t in terms:
-            arms = [
-                f"utterances_fts.text {_LIKE}",
-                f"utterances_fts.text_fuzzy {_LIKE}",
-                f"utterances_fts.text_orig {_LIKE}",
-                f"utterances_fts.text_ai {_LIKE}",
-            ]
-            params += [_like(t.surface)] * 4
-            if t.reading:
-                arms.append(f"utterances_fts.reading {_LIKE}")
-                params.append(_like(t.reading))
-            where.append("(" + " OR ".join(arms) + ")")
-
-    _filter_stream(where, params, title, date_from, date_to)
-
+def _build_tier_sql(terms: list[SearchTerm]) -> tuple[str, list]:
     tier_exprs, tier_params = [], []
     for t in terms:
         word_case = ""
@@ -474,7 +445,75 @@ def _matching_sql(
         tier_params.append(t.surface.lower())
     # max() は引数 1 つだと集約関数になるので、1 語のときは式をそのまま使う
     tier_sql = tier_exprs[0] if len(tier_exprs) == 1 else f"max({', '.join(tier_exprs)})"
+    return tier_sql, tier_params
+
+
+def _matching_sql(
+    terms: list[SearchTerm],
+    title: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    tier_range: tuple[int, int] | None = None,
+    streams: bool = True,
+    select_tier: bool = True,
+) -> tuple[str, list]:
+    """Rows matching all terms at any tier, with `tier` and `rank_score` columns.
+
+    tier_range を渡すと、その tier だけに WHERE で絞る（外側で包まずに並べ替えるとき用）。
+    select_tier=False にすると SELECT 側での tier_sql 二重評価を省き、必要な生列（text_kept 等）を返す。
+    streams=False なら配信と結合しない（title と upload_date は NULL）。外した配信の発言が無い DB で、
+    配信の絞り込みが無いときだけ使う。一致 1 件ごとに配信の行を読む分が減る。
+    """
+    params: list = []
+    where: list[str] = ["s.excluded_reason IS NULL"] if streams else ["1"]
+
+    surface_cols = _SURFACE_COLS
+    driver = _driver(terms)
+    use_match = driver == "utterances_fts"
+    conditions = [
+        _index_condition(t, "u.id", "utterances_fts", surface_cols, "reading_words_fts")
+        for t in terms
+    ]
+    use_index = driver is None and all(conditions)
+    if use_match:
+        fts_terms = [t for t in terms if _is_fts_term(t)]
+        expr = ["(" + " OR ".join(_fts_arms(t, surface_cols)) + ")" for t in fts_terms]
+        where.append("utterances_fts MATCH ?")
+        params.append(" AND ".join(expr))
+        for t, cond in zip(terms, conditions, strict=True):
+            if not _is_fts_term(t):
+                assert cond is not None
+                where.append(cond[0])
+                params += cond[1]
+    elif driver:
+        # 2 文字の語 1 つ（ある、いや）は語単位の読み索引から順に読む。以前は IN (SELECT ...) で一致を一時表に
+        # 全部読んでいて（ある 39,833 行）、件数の上限や LIMIT を付けても止まらなかった（ISS-23）
+        where.append(f"{driver} MATCH ?")
+        params.append(_phrase(terms[0].reading) + " *")
+    elif use_index:
+        for sql, values in conditions:
+            where.append(sql)
+            params += values
+    else:
+        for t in terms:
+            arms = [
+                f"utterances_fts.text {_LIKE}",
+                f"utterances_fts.text_fuzzy {_LIKE}",
+                f"utterances_fts.text_orig {_LIKE}",
+                f"utterances_fts.text_ai {_LIKE}",
+            ]
+            params += [_like(t.surface)] * 4
+            if t.reading:
+                arms.append(f"utterances_fts.reading {_LIKE}")
+                params.append(_like(t.reading))
+            where.append("(" + " OR ".join(arms) + ")")
+
+    _filter_stream(where, params, title, date_from, date_to)
+
+    tier_sql, tier_params = _build_tier_sql(terms)
     if tier_range:
+        if tier_range == (TIER_READOUT, TIER_READOUT):
+            where.append("u.text_kept IS NOT NULL")
         where.append(f"({tier_sql}) BETWEEN ? AND ?")
         params += [*tier_params, *tier_range]
     rank_sql = "bm25(utterances_fts)" if use_match else "length(u.text)"
@@ -487,15 +526,31 @@ def _matching_sql(
 
     stream_cols = "s.title, s.upload_date" if streams else "NULL AS title, NULL AS upload_date"
     join = "JOIN streams s ON s.video_id = u.video_id" if streams else ""
+    if select_tier:
+        if tier_range and tier_range[0] == tier_range[1]:
+            tier_select = f"{tier_range[0]} AS tier"
+            select_params: list = []
+        else:
+            tier_select = f"{tier_sql} AS tier"
+            select_params = tier_params
+        sql = f"""
+            SELECT u.id, u.video_id, {stream_cols}, u.start_ms,
+                   {RAW_SQL} AS text_raw, u.text, u.text_fuzzy, u.text_ai, u.fuzzy_distance,
+                   {tier_select}, {rank_sql} AS rank_score
+            FROM {source}
+            {join}
+            WHERE {" AND ".join(where)}
+        """
+        return sql, [*select_params, *params]
     sql = f"""
         SELECT u.id, u.video_id, {stream_cols}, u.start_ms,
-               {RAW_SQL} AS text_raw, u.text, u.text_fuzzy, u.text_ai, u.fuzzy_distance,
-               {tier_sql} AS tier, {rank_sql} AS rank_score
+               u.text_raw, u.text, u.text_fuzzy, u.text_ai, u.fuzzy_distance,
+               u.text_kept, u.reading_kept, {rank_sql} AS rank_score
         FROM {source}
         {join}
         WHERE {" AND ".join(where)}
     """
-    return sql, [*tier_params, *params]
+    return sql, params
 
 
 def _prepare(terms: list[SearchTerm], use_reading: bool) -> list[SearchTerm]:
@@ -511,6 +566,7 @@ def count_tiers(
     date_to: str | None = None,
     use_reading: bool = True,
     limit: int | None = None,
+    meta: dict[str, str] | None = None,
 ) -> dict[int, int]:
     """tier ごとの件数。
 
@@ -518,7 +574,7 @@ def count_tiers(
     一致は limit 件以上ある（件数はその limit 件の中のもの）。一致を全部読まないため（ISS-23）。
     """
     terms = _prepare(terms, use_reading)
-    streams = bool(title or date_from or date_to) or not _included_only(conn)
+    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
     inner, params = _matching_sql(terms, title, date_from, date_to, streams=streams)
     if limit is not None:
         driver = _driver(terms)
@@ -544,36 +600,51 @@ def search(
     limit: int = 20,
     offset: int = 0,
     use_reading: bool = True,
+    meta: dict[str, str] | None = None,
 ) -> list[Hit]:
     if tab not in TABS:
         raise QueryError(f"unknown tab: {tab}")
     if sort not in SORTS:
         raise QueryError(f"unknown sort: {sort}")
-    inner, params = _matching_sql(_prepare(terms, use_reading), title, date_from, date_to)
-
+    prepared = _prepare(terms, use_reading)
     by_sort = {
         "new": UTTERANCE_ORDER,
         "old": "upload_date ASC, video_id, start_ms",
         "relevance": "rank_score, upload_date DESC",
     }[sort]
-    if tab == "match" and sort != "relevance":
-        order = by_sort  # 原文一致・確定補正はどちらも確からしいので、指定の並びのまま
+    if tab in ("match", "readout") and sort != "relevance":
+        order = by_sort  # 原文一致・確定補正、および tier 固定のスパチャ読みは指定の並びのまま
     else:
         # 信頼度の低いものほど下へ: tier → 候補の読み距離 → 指定の並び
         order = f"tier, COALESCE(fuzzy_distance, 99), {by_sort}"
 
     lo, hi = TABS[tab]
-    driver = _driver(_prepare(terms, use_reading))
-    if order == UTTERANCE_ORDER and driver and _ordered_ids(conn):
+    driver = _driver(prepared)
+    if order == UTTERANCE_ORDER and driver and _ordered_ids(conn, meta):
         # 発言の番号順がそのまま新しい順。索引の番号で並べると、一致を全部読まずに limit 件で止まる
-        # （u.id や外側の列で並べると止まらない。DESIGN.md 10.5）。2 文字の語 1 つも同じ（ISS-23）
-        inner, params = _matching_sql(
-            _prepare(terms, use_reading), title, date_from, date_to, tier_range=(lo, hi)
-        )
-        rows = conn.execute(
-            f"{inner} ORDER BY {driver}.rowid LIMIT ? OFFSET ?", [*params, limit, offset]
-        ).fetchall()
+        # （u.id や外側の列で並べると止まらない。DESIGN.md 10.5）。
+        # tier が 1 種類固定のタブ（readout）は定数、それ以外は LIMIT で絞った結果行だけに tier_sql を評価し二重評価を防ぐ
+        if lo == hi:
+            inner, params = _matching_sql(
+                prepared, title, date_from, date_to, tier_range=(lo, hi)
+            )
+            rows = conn.execute(
+                f"{inner} ORDER BY {driver}.rowid LIMIT ? OFFSET ?", [*params, limit, offset]
+            ).fetchall()
+        else:
+            inner, params = _matching_sql(
+                prepared, title, date_from, date_to, tier_range=(lo, hi), select_tier=False
+            )
+            tier_sql, tier_params = _build_tier_sql(prepared)
+            rows = conn.execute(
+                f"SELECT u.id, u.video_id, u.title, u.upload_date, u.start_ms, "
+                f"{RAW_SQL} AS text_raw, u.text, u.text_fuzzy, u.text_ai, u.fuzzy_distance, "
+                f"{tier_sql} AS tier, u.rank_score "
+                f"FROM ({inner} ORDER BY {driver}.rowid LIMIT ? OFFSET ?) u",
+                [*tier_params, *params, limit, offset],
+            ).fetchall()
     else:
+        inner, params = _matching_sql(prepared, title, date_from, date_to)
         rows = conn.execute(
             f"SELECT * FROM ({inner}) WHERE tier BETWEEN ? AND ? ORDER BY {order} LIMIT ? OFFSET ?",
             [*params, lo, hi, limit, offset],
@@ -767,6 +838,41 @@ def related_query(terms: list[SearchTerm], related: Related) -> RelatedQuery | N
     return None
 
 
+def _related_terms_predicate(terms: list[SearchTerm]) -> tuple[str, list]:
+    """related_hits で絞った少数の utterances 行 u に対して、語の一致を直接判定する軽量述語。
+
+    以前は _matching_sql をサブクエリで丸ごと一時表展開していたため、「天音かなた ありがとう」のように
+    よく出る語と組み合わせると utterances_fts / utterances / streams の数万行を毎回読んでいた（ISS-25）。
+    3 文字以上の語は u の各列を instr() で直接照合し、2 文字の読みだけの語は reading_words_fts の rowid 集合だけを引く。
+    """
+    clauses: list[str] = []
+    params: list = []
+    for t in terms:
+        arms: list[str] = []
+        if len(t.surface) >= TRIGRAM:
+            s = t.surface.lower()
+            for col in ("u.text", "u.text_fuzzy", "u.text_orig", "u.text_ai"):
+                arms.append(f"instr(lower(COALESCE({col}, '')), ?) > 0")
+                params.append(s)
+        if len(t.reading) >= TRIGRAM:
+            arms.append("instr(u.reading, ?) > 0")
+            params.append(t.reading)
+        elif 0 < len(t.reading) < TRIGRAM:
+            arms.append("u.id IN (SELECT rowid FROM reading_words_fts WHERE reading_words_fts MATCH ?)")
+            params.append(_phrase(t.reading) + " *")
+        if not arms:
+            # どの索引でも引けない語（通常は parse_query が断る）のフォールバック
+            s = t.surface.lower()
+            for col in ("u.text", "u.text_fuzzy", "u.text_orig", "u.text_ai"):
+                arms.append(f"instr(lower(COALESCE({col}, '')), ?) > 0")
+                params.append(s)
+            if t.reading:
+                arms.append("instr(u.reading, ?) > 0")
+                params.append(t.reading)
+        clauses.append("(" + " OR ".join(arms) + ")")
+    return "(" + " AND ".join(clauses) + ")", params
+
+
 def _related_from(
     q: RelatedQuery,
     confident: int,
@@ -774,30 +880,42 @@ def _related_from(
     title: str | None,
     date_from: str | None,
     date_to: str | None,
-) -> tuple[str, list]:
-    where = ["r.tag = ?", "r.confident = ?", "s.excluded_reason IS NULL"]
+    *,
+    need_streams: bool = True,
+    need_utterances: bool = True,
+) -> tuple[str, list, str]:
+    where = ["r.tag = ?", "r.confident = ?"]
     params: list = [q.tag, confident]
+    need_u = need_utterances or need_streams or (not confident) or bool(q.rest)
+    if need_streams:
+        where.append("s.excluded_reason IS NULL")
     if not confident:
         # もしかして に足す分は、一致 タブと重ねない。関連語タブは検索した呼び名そのものの発言も含める
         # （ホロメンから探す で一番呼ぶ呼び名を検索したとき、その人の発言が全部まとまる。2026-11-10 霧島リンカさん）
-        inner, inner_params = _matching_sql(q.terms, None, None, None)
-        where.append(f"u.id NOT IN (SELECT id FROM ({inner}))")
-        params += inner_params
+        expr, expr_params = _related_terms_predicate(q.terms)
+        where.append(f"NOT {expr}")
+        params += expr_params
     if q.rest:
-        rest, rest_params = _matching_sql(q.rest, None, None, None)
-        where.append(f"u.id IN (SELECT id FROM ({rest}))")
+        rest_expr, rest_params = _related_terms_predicate(q.rest)
+        where.append(rest_expr)
         params += rest_params
     if word:
         where.append("r.word = ?")
         params.append(word)
-    _filter_stream(where, params, title, date_from, date_to)
+    if need_streams:
+        _filter_stream(where, params, title, date_from, date_to)
+    joins = []
+    if need_u:
+        joins.append("JOIN utterances u ON u.id = r.utterance_id")
+    if need_streams:
+        joins.append("JOIN streams s ON s.video_id = u.video_id")
+    id_col = "u.id" if need_u else "r.utterance_id"
     sql = f"""
         FROM related_hits r
-        JOIN utterances u ON u.id = r.utterance_id
-        JOIN streams s ON s.video_id = u.video_id
+        {" ".join(joins)}
         WHERE {" AND ".join(where)}
     """
-    return sql, params
+    return sql, params, id_col
 
 
 def count_related(
@@ -809,9 +927,13 @@ def count_related(
     title: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    meta: dict[str, str] | None = None,
 ) -> int:
-    sql, params = _related_from(q, confident, word, title, date_from, date_to)
-    return conn.execute(f"SELECT COUNT(DISTINCT u.id) {sql}", params).fetchone()[0]
+    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
+    sql, params, id_col = _related_from(
+        q, confident, word, title, date_from, date_to, need_streams=streams, need_utterances=False
+    )
+    return conn.execute(f"SELECT COUNT(DISTINCT {id_col}) {sql}", params).fetchone()[0]
 
 
 def related_word_counts(
@@ -821,13 +943,17 @@ def related_word_counts(
     title: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    meta: dict[str, str] | None = None,
 ) -> list[tuple[str, int]]:
     """関連語タブの語ごとの件数（多い順）。"""
-    sql, params = _related_from(q, 1, None, title, date_from, date_to)
+    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
+    sql, params, id_col = _related_from(
+        q, 1, None, title, date_from, date_to, need_streams=streams, need_utterances=False
+    )
     return [
         (r[0], r[1])
         for r in conn.execute(
-            f"SELECT r.word, COUNT(DISTINCT u.id) n {sql} GROUP BY r.word ORDER BY n DESC, r.word",
+            f"SELECT r.word, COUNT(DISTINCT {id_col}) n {sql} GROUP BY r.word ORDER BY n DESC, r.word",
             params,
         )
     ]
@@ -848,7 +974,7 @@ def search_related(
 ) -> list[Hit]:
     if sort not in SORTS:
         raise QueryError(f"unknown sort: {sort}")
-    sql, params = _related_from(q, confident, word, title, date_from, date_to)
+    sql, params, _ = _related_from(q, confident, word, title, date_from, date_to)
     order = {
         "new": "s.upload_date DESC, u.video_id, u.start_ms",
         "old": "s.upload_date ASC, u.video_id, u.start_ms",
