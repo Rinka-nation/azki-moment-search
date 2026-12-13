@@ -12,6 +12,7 @@ const emit = defineEmits<{ search: []; member: [member: Member]; tab: [tab: Tab]
 
 // 検索欄の下は「ホロメン」「条件」の 2 つのボタンだけにし、中身は押したときだけ開く
 const open = ref<'members' | 'options' | null>(null)
+const qInput = ref<HTMLInputElement | null>(null)
 const filtered = computed(
   () => Boolean(params.value.title || params.value.from || params.value.to) || params.value.exact,
 )
@@ -45,7 +46,7 @@ function toggle(panel: 'members' | 'options') {
 }
 
 function submit() {
-  if (open.value === 'members') open.value = null
+  open.value = null
   emit('search')
 }
 
@@ -60,6 +61,7 @@ defineExpose({ openMembers: () => (open.value = 'members') })
 // 親の params は reactive の const なので、丸ごと差し替えず中身を書き換える（差し替えは親に届かない）
 function clearQuery() {
   params.value.q = ''
+  qInput.value?.focus()
 }
 
 function reset() {
@@ -78,6 +80,7 @@ function reset() {
       <label class="sr-only" for="q">検索語</label>
       <input
         id="q"
+        ref="qInput"
         v-model="params.q"
         class="q"
         type="search"
@@ -143,11 +146,11 @@ function reset() {
       <div class="dates">
         <label class="field">
           <span>開始日</span>
-          <input v-model="params.from" type="date" />
+          <input v-model="params.from" type="date" :max="params.to || undefined" />
         </label>
         <label class="field">
           <span>終了日</span>
-          <input v-model="params.to" type="date" />
+          <input v-model="params.to" type="date" :min="params.from || undefined" />
         </label>
       </div>
       <label class="check">

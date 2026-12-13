@@ -36,6 +36,7 @@ const hits = ref<Hit[]>([])
 const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
+const loadMoreError = ref('')
 const playingId = ref<string | null>(null)
 const stats = ref<Stats | null>(null)
 const about = ref<InstanceType<typeof AboutDialog> | null>(null)
@@ -65,7 +66,7 @@ const otherTabs = computed(() =>
 )
 const words = computed(() => response.value?.terms.map((t) => t.surface) ?? [])
 const filtered = computed(() => Boolean(params.title || params.from || params.to))
-const compact = computed(() => Boolean(response.value) || loading.value || view.value === 'fav')
+const compact = computed(() => Boolean(response.value) || loading.value || Boolean(error.value) || view.value === 'fav')
 const shown = computed(() => (view.value === 'fav' ? favorites.value : hits.value))
 const hasMore = computed(() => view.value !== 'fav' && Boolean(response.value?.has_more))
 const readings = computed(() =>
@@ -76,6 +77,7 @@ const readings = computed(() =>
 )
 
 let requestSeq = 0
+let searchController: AbortController | null = null
 
 // 表示中の結果を取ったときの条件。検索欄と条件の入力は params をそのまま書き換えるので、検索を押す前の書きかけと分ける。
 // 書きかけのままタブを切り替えると、結果は新しい語なのに件数が前の検索のままになっていた（2026-11-14）
@@ -101,19 +103,27 @@ function remember() {
 // ただし表示中の結果と件数の条件が違えば（書きかけの語のままタブを押したとき）、数え直す
 async function runSearch(fresh = true) {
   error.value = ''
+  loadMoreError.value = ''
   playingId.value = null
+  searchController?.abort()
+  searchController = null
   if (!params.q.trim()) {
+    requestSeq++
+    loading.value = false
+    loadingMore.value = false
     response.value = null
     hits.value = []
     shownFor = null
     return
   }
   const seq = ++requestSeq
+  const controller = new AbortController()
+  searchController = controller
   const asked = { ...params }
   const prev = fresh || !shownFor || !sameCounts(asked, shownFor) ? null : response.value
   loading.value = true
   try {
-    const page = await searchApi(asked, { limit: PAGE, counts: !prev })
+    const page = await searchApi(asked, { limit: PAGE, counts: !prev, signal: controller.signal })
     if (seq !== requestSeq) return // 古い検索の結果は捨てる
     const res = prev ? withCounts(page, prev) : (page as SearchResponse)
     response.value = res
@@ -140,6 +150,7 @@ async function runSearch(fresh = true) {
     }
   } catch (e) {
     if (seq !== requestSeq) return
+    if (e instanceof DOMException && e.name === 'AbortError') return
     response.value = null
     hits.value = []
     shownFor = null
@@ -152,8 +163,9 @@ async function runSearch(fresh = true) {
 // 続きは表示中の結果と同じ条件で取る（検索欄の書きかけの語で次のページを取ると、別の検索の結果が混ざる）
 async function loadMore() {
   const prev = response.value
-  if (!prev?.cursor || !shownFor) return
+  if (!prev?.cursor || !shownFor || loadingMore.value) return
   loadingMore.value = true
+  loadMoreError.value = ''
   const seq = requestSeq
   try {
     const page = await searchApi({ ...shownFor }, { cursor: prev.cursor, limit: PAGE, counts: false })
@@ -162,9 +174,10 @@ async function loadMore() {
     hits.value = [...hits.value, ...page.hits]
     remember()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    if (seq !== requestSeq) return
+    loadMoreError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    loadingMore.value = false
+    if (seq === requestSeq) loadingMore.value = false
   }
 }
 
@@ -211,11 +224,38 @@ function onPlay(hit: Hit, sec: number | null) {
   playingId.value = sec === null ? null : hit.id
 }
 
+function onEdited(id: string, text: string) {
+  const patch = (h: Hit): Hit =>
+    h.id !== id
+      ? h
+      : {
+          ...h,
+          text,
+          segments: [{ text }],
+          ...(h.tier === 2 ? { tier: 1, label: '補正' } : {}),
+        }
+  hits.value = hits.value.map(patch)
+  if (response.value) {
+    response.value = { ...response.value, hits: response.value.hits.map(patch) }
+  }
+  for (const [k, entry] of cache) {
+    if (entry.hits.some((h) => h.id === id)) {
+      cache.set(k, {
+        response: { ...entry.response, hits: entry.response.hits.map(patch) },
+        hits: entry.hits.map(patch),
+      })
+    }
+  }
+  remember()
+}
+
 function onPopState() {
   readUrl()
   view.value = params.tab
   playingId.value = null
   error.value = ''
+  loadMoreError.value = ''
+  loadingMore.value = false
   const saved = cache.get(cacheKey(params))
   if (saved) {
     requestSeq++ // 走っている検索の結果で上書きしない
@@ -241,22 +281,28 @@ onMounted(async () => {
     stats.value = null
   }
 })
-onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
+onBeforeUnmount(() => {
+  searchController?.abort()
+  window.removeEventListener('popstate', onPopState)
+})
 </script>
 
 <template>
   <header class="bar">
     <div class="bar-inner">
-      <a class="brand" href="/" aria-label="AZKi Moment Search（トップへ）">
-        <span class="mark">AZKi</span> Moment Search
-        <span class="beta">β</span>
-      </a>
+      <h1 class="brand-heading">
+        <a class="brand" href="/" aria-label="AZKi Moment Search（トップへ）">
+          <span class="mark">AZKi</span> Moment Search
+          <span class="beta">β</span>
+        </a>
+      </h1>
       <nav class="bar-actions" aria-label="サイト">
         <button
           type="button"
           class="icon-btn"
           :class="{ active: view === 'fav' }"
           :aria-pressed="view === 'fav'"
+          :aria-label="`お気に入り（${favorites.length} 件）`"
           title="お気に入り"
           @click="selectTab(view === 'fav' ? params.tab : 'fav')"
         >
@@ -285,6 +331,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
   </header>
 
   <div class="page">
+    <main>
     <!-- 最初の画面は見出し・説明・収録データの数字を大きく出し、検索した後は検索欄だけにする（2026-11-12 霧島リンカさん。殺風景さの改善） -->
     <section class="hero" :class="{ compact }">
       <div v-if="!compact" class="hero-text">
@@ -342,7 +389,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
       <button type="button" class="link" @click="selectTab(params.tab)">検索結果に戻る</button>
     </div>
 
-    <section class="results" aria-live="polite">
+    <section class="results">
       <p v-if="view !== 'fav' && response" class="tab-note">
         {{ tabs.find((t) => t.id === view)?.note }}
         <span v-if="readings" class="readings">読み: {{ readings }}</span>
@@ -362,8 +409,8 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
         </button>
       </div>
 
-      <p v-if="error" class="message error">{{ error }}</p>
-      <p v-else-if="loading" class="message">検索中…</p>
+      <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      <p v-else-if="loading" class="message" aria-live="polite">検索中…</p>
       <div v-else-if="view !== 'fav' && !params.q.trim()" class="welcome">
         <p>かな・カタカナでも、漢字や英語の言葉を探せます。</p>
         <div class="examples">
@@ -384,10 +431,17 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
       <ol v-else class="list">
         <li v-for="h in shown" :key="h.id">
-          <ResultCard :hit="h" :words="words" :playing="playingId === h.id" @play="(sec) => onPlay(h, sec)" />
+          <ResultCard
+            :hit="h"
+            :words="view === 'fav' ? [] : words"
+            :playing="playingId === h.id"
+            @play="(sec) => onPlay(h, sec)"
+            @edited="onEdited"
+          />
         </li>
       </ol>
 
+      <p v-if="loadMoreError" class="message error" role="alert">{{ loadMoreError }}</p>
       <div v-if="hasMore && !loading" class="more">
         <button type="button" :disabled="loadingMore" @click="loadMore">
           {{ loadingMore ? '読み込み中…' : `さらに ${PAGE} 件読み込む` }}
@@ -397,6 +451,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
     </div>
     <SidePanel class="side-col" @about="about?.open()" />
     </div>
+    </main>
 
     <AppFooter @about="about?.open()" />
   </div>
@@ -422,6 +477,13 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
   height: 52px;
   margin: 0 auto;
   padding: 0 16px;
+}
+
+.brand-heading {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
 }
 
 .brand {
@@ -488,7 +550,14 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
     padding: 0 12px;
   }
 
-  .brand {
+  .brand-heading {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+.brand {
     gap: 4px;
     font-size: 14px;
     letter-spacing: 0;

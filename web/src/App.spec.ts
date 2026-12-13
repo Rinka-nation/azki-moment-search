@@ -222,3 +222,67 @@ describe('members', () => {
     w.unmount()
   })
 })
+
+describe('loadMore and empty-query race safety', () => {
+  it('keeps existing results visible when loadMore fails', async () => {
+    const api = await import('./api')
+    const item = {
+      kind: 'caption' as const,
+      id: 'u1',
+      video_id: 'v1',
+      title: '配信',
+      upload_date: '2026-10-01',
+      sec: 10,
+      ms: 10000,
+      timestamp: '0:10',
+      url: 'https://youtu.be/v1',
+      text: '開拓者ありがとう',
+      text_raw: '開拓者ありがとう',
+      label: '原文',
+      tier: 0,
+      candidates: [],
+      related_words: [],
+      quotes: [],
+      segments: [{ text: '開拓者ありがとう' }],
+    }
+    vi.mocked(api.searchApi)
+      .mockResolvedValueOnce({
+        ...response({ match: 30 }),
+        cursor: '20',
+        has_more: true,
+        hits: [item],
+      })
+      .mockRejectedValueOnce(new Error('追加読み込み失敗'))
+    const { w } = await open('/?q=開拓者')
+    expect(w.findAll('ol.list li')).toHaveLength(1)
+    await w.get('.more button').trigger('click')
+    await flushPromises()
+    // 既存の一覧は消えず、追加読み込みエラーが下に表示される
+    expect(w.findAll('ol.list li')).toHaveLength(1)
+    expect(w.text()).toContain('追加読み込み失敗')
+    w.unmount()
+  })
+
+  it('cancels in-flight loading state when returning to empty query', async () => {
+    const api = await import('./api')
+    const { default: App } = await import('./App.vue')
+    let resolveSearch!: (v: SearchResponse) => void
+    vi.mocked(api.searchApi).mockImplementationOnce(
+      () => new Promise<SearchResponse>((r) => { resolveSearch = r }),
+    )
+    history.replaceState(null, '', '/?q=開拓者')
+    const w = mount(App)
+    await flushPromises()
+    expect(w.text()).toContain('検索中…')
+    // 応答が返る前にトップ（空クエリ）へ戻る
+    history.replaceState(null, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await flushPromises()
+    expect(w.text()).not.toContain('検索中…')
+    // 遅れて前の応答が返ってもトップ画面に割り込まない
+    resolveSearch(response({ match: 5 }))
+    await flushPromises()
+    expect(w.find('.tabs').exists()).toBe(false)
+    w.unmount()
+  })
+})

@@ -111,24 +111,42 @@ export interface SearchParams {
 
 export class ApiError extends Error {}
 
-async function getJson<T>(path: string, params: Record<string, string | number>): Promise<T> {
+function httpErrorMessage(status: number): string {
+  if (status === 429) return 'アクセスが集中しています。少し時間をおいて試してください'
+  if (status === 503 || status === 504) return 'サーバーが混雑しています。時間をおいて試してください'
+  return `HTTP ${status}`
+}
+
+async function getJson<T>(
+  path: string,
+  params: Record<string, string | number>,
+  signal?: AbortSignal,
+): Promise<T> {
   const qs = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
     if (v !== '' && v !== undefined) qs.set(k, String(v))
   }
-  const res = await fetch(`${path}?${qs}`)
-  const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
-  if (!res.ok) throw new ApiError(body.error ?? `HTTP ${res.status}`)
+  const q = qs.toString()
+  const url = q ? `${path}?${q}` : path
+  const res = await fetch(url, signal ? { signal } : undefined)
+  const fallback = httpErrorMessage(res.status)
+  const body = await res.json().catch(() => ({ error: fallback }))
+  if (!res.ok) throw new ApiError(body.error ?? fallback)
   return body as T
 }
 
 /** 検索。counts: false なら件数を数えない（読み取りがほぼ半分になる。さらに読み込む・タブの切り替え用） */
 export function searchApi(
   params: SearchParams,
-  { cursor = '', limit = 20, counts = true }: { cursor?: string; limit?: number; counts?: boolean } = {},
+  {
+    cursor = '',
+    limit = 20,
+    counts = true,
+    signal,
+  }: { cursor?: string; limit?: number; counts?: boolean; signal?: AbortSignal } = {},
 ): Promise<SearchPage> {
   const { exact, ...rest } = params
-  return getJson('/api/search', { ...rest, exact: exact ? 1 : '', cursor, limit, counts: counts ? '' : 0 })
+  return getJson('/api/search', { ...rest, exact: exact ? 1 : '', cursor, limit, counts: counts ? '' : 0 }, signal)
 }
 
 /** 件数を数えずに取ったページを、最初の検索の件数・関連語と合わせる */

@@ -65,5 +65,34 @@ describe('manual fix', () => {
     expect(save).toHaveBeenCalledWith('u1', 'どんな分岐を迎えても', '')
     expect(w.get('.text').text()).toBe('どんな分岐を迎えても')
     expect(w.find('.edit').exists()).toBe(false)
+    expect(w.emitted('edited')).toEqual([['u1', 'どんな分岐を迎えても']])
+  })
+
+  it('hides the edit button for favorite items with composite ids', async () => {
+    admin.mockResolvedValue({ admin: true })
+    const { default: ResultCard } = await import('./ResultCard.vue')
+    const favHit: Hit = { ...hit, id: 'caption:v:0:どんな文教を迎えても' }
+    const w = mount(ResultCard, { props: { hit: favHit, words: [], playing: false } })
+    await flushPromises()
+    expect(w.text()).not.toContain('✎ 直す')
+  })
+
+  it('hides the AI badge after a manual fix is saved', async () => {
+    admin.mockResolvedValue({ admin: true })
+    save.mockResolvedValue({ text: 'どんな分岐を迎えても', at: 'x' })
+    const { default: ResultCard } = await import('./ResultCard.vue')
+    const aiHit: Hit = {
+      ...hit,
+      segments: [{ text: 'どんな' }, { text: '門出', raw: '文教', kind: 'ai' }, { text: 'を迎えても' }],
+    }
+    const w = mount(ResultCard, { props: { hit: aiHit, words: [], playing: false } })
+    await flushPromises()
+    expect(w.find('.badge.ai').exists()).toBe(true)
+    const btn = w.findAll('button').find((b) => b.text() === '✎ 直す')!
+    await btn.trigger('click')
+    await w.get('textarea').setValue('どんな分岐を迎えても')
+    await w.get('form.edit').trigger('submit')
+    await flushPromises()
+    expect(w.find('.badge.ai').exists()).toBe(false)
   })
 })

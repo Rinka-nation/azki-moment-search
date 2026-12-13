@@ -47,7 +47,8 @@ export function useSearchState() {
   // replace: 検索の結果で自動でタブを変えたときは履歴を積まない。積むと、戻った先でまた切り替わって戻れない（ISS-03）
   function pushUrl(replace = false) {
     const url = paramsToUrl(params)
-    if (url === location.search) return
+    const current = location.search || location.pathname
+    if (url === current) return
     if (replace) history.replaceState(null, '', url)
     else history.pushState(null, '', url)
   }

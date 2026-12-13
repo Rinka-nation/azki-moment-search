@@ -11,15 +11,18 @@ const error = ref('')
 let loading: Promise<void> | null = null
 
 export function loadMembers(): Promise<void> {
-  loading ??= membersApi()
-    .then((r) => {
-      groups.value = r.groups ?? []
-      members.value = r.members
-    })
-    .catch((e: unknown) => {
-      error.value = e instanceof Error ? e.message : String(e)
-      loading = null // 次に開いたときに取り直す
-    })
+  if (!loading) {
+    error.value = ''
+    loading = membersApi()
+      .then((r) => {
+        groups.value = r.groups ?? []
+        members.value = r.members
+      })
+      .catch((e: unknown) => {
+        error.value = e instanceof Error ? e.message : String(e)
+        loading = null // 次に開いたときに取り直す
+      })
+  }
   return loading
 }
 

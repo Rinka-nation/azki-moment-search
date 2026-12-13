@@ -44,10 +44,10 @@ function save(items: Favorite[]) {
 }
 
 const favorites = ref<Favorite[]>(load())
+const keys = computed(() => new Set(favorites.value.map(favoriteKey)))
 
 /** お気に入り（このブラウザ内にだけ保存）。全コンポーネントで同じ状態を共有する。 */
 export function useFavorites() {
-  const keys = computed(() => new Set(favorites.value.map(favoriteKey)))
   function isFavorite(hit: Hit) {
     return keys.value.has(favoriteKey(hit))
   }

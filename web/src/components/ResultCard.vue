@@ -16,7 +16,7 @@ const TIER_RELATED = 6 // 関連語タブの一致（確からしい）。もし
 const FIX_TITLES = { confirmed: '辞書で補正', candidate: '補正候補', ai: 'AI修正' } as const
 
 const props = defineProps<{ hit: Hit; words: string[]; playing: boolean }>()
-const emit = defineEmits<{ play: [sec: number | null] }>()
+const emit = defineEmits<{ play: [sec: number | null]; edited: [id: string, text: string] }>()
 
 const { isFavorite, toggle } = useFavorites()
 const showContext = ref(false)
@@ -29,8 +29,10 @@ const parts = computed(() =>
 )
 // 字幕原文はルビにせず、下線とボタンで見せる（hasRawToShow）
 const hasRaw = computed(() => hasRawToShow(parts.value))
-// 一致したのが AI修正 の文でなくても、表示が AI修正 を含むなら印を出す
-const hasAi = computed(() => props.hit.tier !== TIER_AI && parts.value.some((p) => p.kind === 'ai'))
+// 一致したのが AI修正 の文でなくても、表示が AI修正 を含むなら印を出す（手動修正後は印を出さない）
+const hasAi = computed(
+  () => edited.value === null && props.hit.tier !== TIER_AI && parts.value.some((p) => p.kind === 'ai'),
+)
 // 確からしさでラベルの色を分ける: 一致系 / もしかして系 / 人が書いたタイムスタンプ
 const badgeClass = computed(() => {
   if (props.hit.kind === 'timestamp') return 'ts'
@@ -67,6 +69,8 @@ function toggleHelp(which: 'badge' | 'ai') {
 // 字幕を手で直す（手元の serve で開いたときだけ。manualfix、2026-11-12）。保存すると手元の DB にすぐ反映し、
 // 本番には次の build・publish で出る。印は付けない（霧島リンカさんの判断）
 const { admin } = useAdmin()
+// お気に入り一覧の hit.id は複合キー（caption:vid:...）に置換されるため、実発言 ID（u123）のときだけ編集を出す
+const canEdit = computed(() => admin.value && props.hit.kind === 'caption' && /^u\d+$/.test(props.hit.id))
 const editing = ref(false)
 const draft = ref('')
 const note = ref('')
@@ -85,8 +89,10 @@ async function saveEdit() {
   saving.value = true
   editError.value = ''
   try {
-    edited.value = (await saveFixApi(props.hit.id, draft.value, note.value)).text
+    const text = (await saveFixApi(props.hit.id, draft.value, note.value)).text
+    edited.value = text
     editing.value = false
+    emit('edited', props.hit.id, text)
   } catch (e) {
     editError.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -130,6 +136,7 @@ function play(sec: number) {
         type="button"
         class="fav"
         :aria-pressed="isFavorite(hit)"
+        :aria-label="isFavorite(hit) ? 'お気に入りから外す' : 'お気に入りに追加'"
         :title="isFavorite(hit) ? 'お気に入りから外す' : 'お気に入りに追加'"
         @click="toggle(hit)"
       >
@@ -176,7 +183,7 @@ function play(sec: number) {
         前後の発言
       </button>
       <a class="ghost" :href="hit.url" target="_blank" rel="noopener" title="YouTube で開く">YouTube ↗</a>
-      <button v-if="admin && hit.kind === 'caption'" type="button" class="ghost" @click="startEdit">✎ 直す</button>
+      <button v-if="canEdit" type="button" class="ghost" @click="startEdit">✎ 直す</button>
     </div>
 
     <form v-if="editing" class="edit" @submit.prevent="saveEdit">

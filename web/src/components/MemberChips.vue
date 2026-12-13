@@ -1,7 +1,13 @@
+<script lang="ts">
+import type { Member } from '@/api'
+
+// ページを開いている間（検索→トップ復帰を含む）は同じ 8 人を保つ
+let picked: { from: Member[]; result: Member[] } | null = null
+</script>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import type { Member } from '@/api'
 import { useMembers } from '@/composables/useMembers'
 
 // 最初の画面に、ホロメンを 8 人並べる。このサイトにしかない探し方を前に出すため
@@ -13,7 +19,6 @@ const emit = defineEmits<{ pick: [member: Member]; more: [] }>()
 const { members } = useMembers()
 const top = computed(() => pick(members.value ?? [], SHOWN))
 
-let picked: { from: Member[]; result: Member[] } | null = null
 function pick(list: Member[], n: number): Member[] {
   if (picked?.from === list) return picked.result
   const a = [...list]
