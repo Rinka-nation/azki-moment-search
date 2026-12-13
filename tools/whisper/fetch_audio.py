@@ -26,10 +26,15 @@ if __name__ == "__main__":
         "noprogress": True,
     }
     with YoutubeDL(opts) as ydl:
-        ydl.download([f"https://www.youtube.com/watch?v={vid}"])
+        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=True)
+        src = Path(ydl.prepare_filename(info))
+    if not src.exists():
+        found = sorted(OUT.glob(f"{vid}.*"))
+        if not found:
+            raise FileNotFoundError(f"取得した音声が見つかりません: {OUT / vid}.*")
+        src = found[0]
     if "--drive" in sys.argv:
         from drive import work_dir
 
-        src = OUT / f"{vid}.m4a"
         shutil.move(src, work_dir() / "in" / src.name)
         print("マイドライブに移しました:", src.name)

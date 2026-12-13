@@ -8,6 +8,7 @@
 - 出力先を省くと output/backup（git 管理外）。同じフォルダの古い zip は新しい 4 個を残して消す
 """
 
+import re
 import sys
 import zipfile
 from datetime import datetime
@@ -28,29 +29,72 @@ INCLUDE = [
 ]
 KEEP = 4
 PREFIX = "azkims-data-"
+EXCLUDED_SUFFIXES = frozenset(
+    {
+        ".env",
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".db",
+        ".db-wal",
+        ".db-shm",
+        ".sqlite",
+        ".sqlite3",
+        ".sqlite-wal",
+        ".sqlite-shm",
+        ".m4a",
+        ".webm",
+        ".mp3",
+        ".wav",
+        ".opus",
+        ".ogg",
+    }
+)
+EXCLUDED_ENV_RE = re.compile(r"(^|/)(\.env[^/]*|[^/]*\.env)$", re.IGNORECASE)
 
 
-def files() -> list[Path]:
+def is_excluded(rel_posix: str) -> bool:
+    """バックアップに含めてはいけない一時音声・トークン・鍵・DB を弾く。"""
+    lower = rel_posix.lower()
+    if lower.startswith("whisper/audio/"):
+        return True
+    if EXCLUDED_ENV_RE.search(rel_posix):
+        return True
+    return any(lower.endswith(ext) for ext in EXCLUDED_SUFFIXES)
+
+
+def files(data_dir: Path = DATA) -> list[Path]:
     out: list[Path] = []
     for name in INCLUDE:
-        p = DATA / name
+        p = data_dir / name
         if p.is_file():
             out.append(p)
         elif p.is_dir():
             out += sorted(f for f in p.rglob("*") if f.is_file())
-    return [f for f in out if not f.name.endswith(".env")]
+    return [f for f in out if not is_excluded(f.relative_to(data_dir).as_posix())]
 
 
 def main() -> None:
     dest = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "output" / "backup"
     dest.mkdir(parents=True, exist_ok=True)
+    items = files()
+    if not items:
+        raise SystemExit("バックアップ対象のファイルが見つかりません")
     target = dest / f"{PREFIX}{datetime.now():%Y%m%d-%H%M}.zip"
     tmp = target.with_suffix(".zip.part")
-    items = files()
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for f in items:
-            z.write(f, f.relative_to(DATA).as_posix())
-    tmp.replace(target)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+            for f in items:
+                z.write(f, f.relative_to(DATA).as_posix())
+        with zipfile.ZipFile(tmp, "r") as z:
+            bad = z.testzip()
+            if bad is not None:
+                raise RuntimeError(f"zip 検証に失敗しました: {bad}")
+        tmp.replace(target)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     raw = sum(f.stat().st_size for f in items)
     print(
         f"{target}: {len(items)} ファイル、{raw / 1e6:.0f} MB → {target.stat().st_size / 1e6:.0f} MB"

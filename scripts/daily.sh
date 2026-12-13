@@ -11,6 +11,22 @@ cd "$(dirname "$0")/.."
 AZKIMS="${AZKIMS:-.venv/Scripts/azkims}"
 BLOCKED='HTTP Error 429|ブロックされた可能性'
 
+mkdir -p output
+LOCK_DIR="output/daily.lock"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  # 6 時間以上残っているロックは異常終了の残り殻とみなして取り直す
+  if [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin +360 2>/dev/null)" ]; then
+    rmdir "$LOCK_DIR" 2>/dev/null || rm -rf "$LOCK_DIR"
+  fi
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    echo "daily skipped: already running"
+    exit 2
+  fi
+fi
+trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+
+rm -f output/publish_log.txt output/fetch_trial.txt output/fetch_log.txt output/comments_log.txt
+
 exec 3>&1
 exec > output/daily_log.txt 2>&1
 
@@ -18,18 +34,25 @@ step() { echo "=== $1 $(date '+%H:%M:%S')"; }
 blocked() { grep -qE "$BLOCKED" "$1"; }
 
 step sync
-"$AZKIMS" sync || echo "sync 失敗: exit=$?"
+if ! "$AZKIMS" sync; then
+  echo "sync 失敗: exit=$?"
+  echo "result sync=failed"
+fi
 
 step fetch-trial
 "$AZKIMS" fetch --limit 1 --retry-errors > output/fetch_trial.txt 2>&1
 cat output/fetch_trial.txt
+trial_ok=$(grep -c ' ok ' output/fetch_trial.txt || true)
 if blocked output/fetch_trial.txt; then
+  echo "fetch ok=${trial_ok} (trial=${trial_ok}, main=0)"
   echo "result fetch=blocked-at-trial"
 else
   step fetch
   "$AZKIMS" fetch --limit 50 > output/fetch_log.txt 2>&1
-  echo "fetch ok=$(grep -c ' ok ' output/fetch_log.txt) lines=$(wc -l < output/fetch_log.txt)"
-  grep -v ' ok ' output/fetch_log.txt
+  main_ok=$(grep -c ' ok ' output/fetch_log.txt || true)
+  total_ok=$((trial_ok + main_ok))
+  echo "fetch ok=${total_ok} (trial=${trial_ok}, main=${main_ok}) lines=$(wc -l < output/fetch_log.txt)"
+  grep -v ' ok ' output/fetch_log.txt || true
   if blocked output/fetch_log.txt; then
     echo "result fetch=blocked"
   else

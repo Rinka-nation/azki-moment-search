@@ -11,10 +11,15 @@ for f in sorted((L / "out").glob("*.jsonl")):
         if not line.strip(): continue
         try: r = json.loads(line)
         except Exception: bad += 1; continue
-        n, e = r.get("n"), r.get("n_end") or r.get("n")
-        src = "".join(U.get(i, "") for i in range(n, e + 1)) if isinstance(n, int) else ""
-        w = (r.get("wrong") or "").replace("\n", "")
+        if not isinstance(r, dict): bad += 1; continue
+        n = r.get("n")
+        e = r.get("n_end") if r.get("n_end") is not None else n
+        ok_idx = isinstance(n, int) and not isinstance(n, bool) and isinstance(e, int) and not isinstance(e, bool)
+        src = "".join(U.get(i, "") for i in range(n, e + 1)) if ok_idx else ""
+        w = (r.get("wrong") or "").replace("\n", "") if isinstance(r.get("wrong"), str) else ""
+        fix = (r.get("fix") or "").replace("\n", "") if isinstance(r.get("fix"), str) else ""
         if not w or w not in src: bad += 1
-        elif w == (r.get("fix") or "").replace("\n", ""): same += 1
+        elif w == fix: same += 1
         else: ok += 1
 print(f"files {files} ok {ok} invalid {bad} unchanged {same}")
+sys.exit(1 if bad else 0)
