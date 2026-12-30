@@ -72,7 +72,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS utterances_fts USING fts5(
 -- 語単位の読み索引（reading.word_readings）。検索語の読みと「語の境界で」一致したかの判定用。
 -- trigram ではなく空白区切りの完全一致にしたいので unicode61。中身は保持しない（contentless）
 CREATE VIRTUAL TABLE IF NOT EXISTS reading_words_fts USING fts5(
-    words, content='', tokenize='unicode61 remove_diacritics 0'
+    words, content='', tokenize='unicode61 remove_diacritics 0', detail=none, columnsize=0
 );
 
 -- 関連語の一致（related.py）。confident = 0 は話題でない配信の weak の語（もしかして に出す）
@@ -125,7 +125,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ts_fts USING fts5(
     text, reading, content='ts_entries', content_rowid='id', tokenize='trigram'
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS ts_words_fts USING fts5(
-    words, content='', tokenize='unicode61 remove_diacritics 0'
+    words, content='', tokenize='unicode61 remove_diacritics 0', detail=none, columnsize=0
 );
 """
 

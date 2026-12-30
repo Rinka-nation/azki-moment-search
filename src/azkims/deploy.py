@@ -60,7 +60,9 @@ def export_slim_db(src: Path, dst: Path) -> None:
             conn.execute(f"DROP TABLE IF EXISTS {t}")
         # 公開検索では review 用の (surface, canonical) 索引を使わず、utterance_id 索引だけを使う
         conn.execute("DROP INDEX IF EXISTS idx_fuzzy_pair")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_fuzzy_utterance ON fuzzy_matches(utterance_id)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_fuzzy_utterance ON fuzzy_matches(utterance_id)"
+        )
         conn.execute("DROP INDEX IF EXISTS idx_related_hits")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_related_hits "
@@ -83,8 +85,8 @@ def export_slim_db(src: Path, dst: Path) -> None:
         for key, table in (("utterance_count", "utterances"), ("timestamp_count", "ts_entries")):
             n = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, str(n)))
-        conn.execute("INSERT INTO utterances_fts(utterances_fts) VALUES ('optimize')")
-        conn.execute("INSERT INTO ts_fts(ts_fts) VALUES ('optimize')")
+        for fts in ("utterances_fts", "reading_words_fts", "ts_fts", "ts_words_fts"):
+            conn.execute(f"INSERT INTO {fts}({fts}) VALUES ('optimize')")
         conn.commit()
         conn.execute("VACUUM")
     finally:

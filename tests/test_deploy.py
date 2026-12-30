@@ -39,6 +39,15 @@ def test_security_headers_cover_api_and_static():
     assert any(r.get("src") == "/api/(.*)" for r in routes[1:])
 
 
+def test_assets_have_immutable_cache_header():
+    routes = json.loads((VERCEL / "vercel.json").read_text(encoding="utf-8"))["routes"]
+    asset_routes = [r for r in routes if r.get("src") == "/assets/(.*)"]
+    assert len(asset_routes) == 1
+    assert asset_routes[0].get("continue") is True
+    cc = asset_routes[0]["headers"]["Cache-Control"]
+    assert "immutable" in cc and "max-age=31536000" in cc
+
+
 def test_function_runs_next_to_the_database():
     # UT-128: 検索の関数は Turso の DB（aws-ap-northeast-1、東京）と同じ東京（hnd1）で動かす。
     # 指定しないと Vercel の既定のワシントン（iad1）になり、SQL 1 本ごとに太平洋を往復していた（2026-11-14）

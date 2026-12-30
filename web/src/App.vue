@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   countText,
@@ -78,6 +78,19 @@ const readings = computed(() =>
 
 let requestSeq = 0
 let searchController: AbortController | null = null
+let loadMoreController: AbortController | null = null
+let statsRequested = false
+
+async function ensureStats() {
+  if (statsRequested) return
+  statsRequested = true
+  try {
+    stats.value = await statsApi()
+  } catch {
+    stats.value = null
+    statsRequested = false
+  }
+}
 
 // 表示中の結果を取ったときの条件。検索欄と条件の入力は params をそのまま書き換えるので、検索を押す前の書きかけと分ける。
 // 書きかけのままタブを切り替えると、結果は新しい語なのに件数が前の検索のままになっていた（2026-11-14）
@@ -107,19 +120,34 @@ async function runSearch(fresh = true) {
   playingId.value = null
   searchController?.abort()
   searchController = null
+  loadMoreController?.abort()
+  loadMoreController = null
+  loadingMore.value = false
   if (!params.q.trim()) {
     requestSeq++
     loading.value = false
-    loadingMore.value = false
     response.value = null
     hits.value = []
     shownFor = null
     return
   }
+  const asked = { ...params }
+  const askedKey = cacheKey(asked)
+  // タブ・関連語チップの往復や別条件への再切替はメモリキャッシュを即座に使う（同一条件の再送信だけは取り直す）
+  if (!fresh || !shownFor || askedKey !== cacheKey(shownFor)) {
+    const cached = cache.get(askedKey)
+    if (cached) {
+      requestSeq++
+      loading.value = false
+      response.value = cached.response
+      hits.value = cached.hits
+      shownFor = asked
+      return
+    }
+  }
   const seq = ++requestSeq
   const controller = new AbortController()
   searchController = controller
-  const asked = { ...params }
   const prev = fresh || !shownFor || !sameCounts(asked, shownFor) ? null : response.value
   loading.value = true
   try {
@@ -167,16 +195,23 @@ async function loadMore() {
   loadingMore.value = true
   loadMoreError.value = ''
   const seq = requestSeq
+  const controller = new AbortController()
+  loadMoreController = controller
   try {
-    const page = await searchApi({ ...shownFor }, { cursor: prev.cursor, limit: PAGE, counts: false })
+    const page = await searchApi(
+      { ...shownFor },
+      { cursor: prev.cursor, limit: PAGE, counts: false, signal: controller.signal },
+    )
     if (seq !== requestSeq || response.value !== prev) return // 待つ間に別の検索・戻るがあった
     response.value = withCounts(page, prev)
     hits.value = [...hits.value, ...page.hits]
     remember()
   } catch (e) {
     if (seq !== requestSeq) return
+    if (e instanceof DOMException && e.name === 'AbortError') return
     loadMoreError.value = e instanceof Error ? e.message : String(e)
   } finally {
+    if (loadMoreController === controller) loadMoreController = null
     if (seq === requestSeq) loadingMore.value = false
   }
 }
@@ -256,6 +291,10 @@ function onPopState() {
   error.value = ''
   loadMoreError.value = ''
   loadingMore.value = false
+  searchController?.abort()
+  searchController = null
+  loadMoreController?.abort()
+  loadMoreController = null
   const saved = cache.get(cacheKey(params))
   if (saved) {
     requestSeq++ // 走っている検索の結果で上書きしない
@@ -271,18 +310,19 @@ function onPopState() {
   runSearch()
 }
 
-onMounted(async () => {
+watch(compact, (isCompact) => {
+  if (!isCompact) void ensureStats()
+})
+
+onMounted(() => {
   window.addEventListener('popstate', onPopState)
   void loadMembers() // 「ホロメンから探す」を押してから待たないよう、先に読んでおく（2026-11-12）
-  if (params.q) runSearch()
-  try {
-    stats.value = await statsApi()
-  } catch {
-    stats.value = null
-  }
+  if (params.q) void runSearch()
+  if (!compact.value) void ensureStats()
 })
 onBeforeUnmount(() => {
   searchController?.abort()
+  loadMoreController?.abort()
   window.removeEventListener('popstate', onPopState)
 })
 </script>

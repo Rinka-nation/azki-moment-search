@@ -891,3 +891,104 @@ def test_reclassify_single_video_keeps_included_only_when_unchanged(service):
     reclassify(conn, service.cfg, video_id="v1")
     assert db.get_meta(conn, INCLUDED_ONLY) is None
     conn.close()
+
+
+def test_lazy_blocklist_does_not_load_sudachi_on_non_search_endpoints(service):
+    svc = SearchService(service.cfg, immutable=True, blocked_queries=["開拓者", "テスト語"])
+    assert "_sudachi" not in svc.converter.__dict__
+    svc.stats()
+    svc.members()
+    svc.context({"video_id": "v1", "ms": "0"})
+    assert "_sudachi" not in svc.converter.__dict__
+    assert svc.search({"q": "開拓者"})["hits"] == []
+
+
+def test_turso_execute_batch_sends_single_pipeline_request():
+    import json
+
+    from azkims.turso import TursoConnection, TursoError
+
+    conn = TursoConnection("libsql://example.turso.io", "tok")
+    posted: list[dict] = []
+
+    def fake_post(body: bytes) -> dict:
+        payload = json.loads(body.decode("utf-8"))
+        posted.append(payload)
+        return {
+            "results": [
+                {
+                    "type": "ok",
+                    "response": {
+                        "result": {
+                            "cols": [{"name": "c"}],
+                            "rows": [[{"type": "integer", "value": "42"}]],
+                        }
+                    },
+                },
+                {
+                    "type": "ok",
+                    "response": {
+                        "result": {
+                            "cols": [{"name": "w"}, {"name": "n"}],
+                            "rows": [
+                                [
+                                    {"type": "text", "value": "foo"},
+                                    {"type": "integer", "value": "7"},
+                                ]
+                            ],
+                        }
+                    },
+                },
+                {"type": "ok"},
+            ]
+        }
+
+    conn._post = fake_post
+    c1, c2 = conn.execute_batch([("SELECT 42 AS c", ()), ("SELECT ? AS w, 7 AS n", ("foo",))])
+    assert len(posted) == 1
+    assert [r["type"] for r in posted[0]["requests"]] == ["execute", "execute", "close"]
+    assert c1.fetchone()[0] == 42
+    assert tuple(c2.fetchone()) == ("foo", 7)
+
+    conn._post = lambda _body: {"results": [{"type": "error", "error": {"message": "boom"}}]}
+    with pytest.raises(TursoError):
+        conn.execute_batch([("SELECT 1", ())])
+
+
+def test_multi_two_char_words_uses_reading_words_driver(service):
+    from azkims.search import SearchTerm, _driver, count_tiers, search
+
+    terms = [SearchTerm("ある", "アル"), SearchTerm("いや", "イヤ")]
+    assert _driver(terms) == "reading_words_fts"
+
+    conn = db.connect(service.cfg.db_path)
+    counts = count_tiers(conn, terms, limit=100)
+    hits_new = search(conn, terms, tab="match", sort="new", limit=10)
+    hits_old = search(conn, terms, tab="match", sort="old", limit=10)
+    conn.close()
+    assert isinstance(counts, dict) and isinstance(hits_new, list) and isinstance(hits_old, list)
+
+
+def test_timestamps_count_omits_streams_join_when_included_only(service):
+    from azkims.search import (
+        INCLUDED_ONLY,
+        RelatedQuery,
+        SearchTerm,
+        count_related_ts_sql,
+        count_timestamps_sql,
+    )
+
+    conn = db.connect(service.cfg.db_path)
+    terms = [SearchTerm("開拓者", "カイタクシャ")]
+    meta = {INCLUDED_ONLY: "1"}
+    sql_no_join, _ = count_timestamps_sql(conn, terms, meta=meta)
+    assert "JOIN streams" not in sql_no_join
+    sql_with_title, _ = count_timestamps_sql(conn, terms, title="配信", meta=meta)
+    assert "JOIN streams" in sql_with_title
+
+    rq = RelatedQuery("tag", terms, [])
+    rel_no_join, _ = count_related_ts_sql(conn, rq, meta=meta)
+    assert "JOIN streams" not in rel_no_join
+    rel_with_date, _ = count_related_ts_sql(conn, rq, date_from="2026-01-01", meta=meta)
+    assert "JOIN streams" in rel_with_date
+    conn.close()

@@ -19,6 +19,7 @@ const props = defineProps<{ hit: Hit; words: string[]; playing: boolean }>()
 const emit = defineEmits<{ play: [sec: number | null]; edited: [id: string, text: string] }>()
 
 const { isFavorite, toggle } = useFavorites()
+const favorite = computed(() => isFavorite(props.hit))
 const showContext = ref(false)
 const showRaw = ref(false)
 const relatedWords = computed(() => props.hit.related_words ?? [])
@@ -135,12 +136,12 @@ function play(sec: number) {
       <button
         type="button"
         class="fav"
-        :aria-pressed="isFavorite(hit)"
-        :aria-label="isFavorite(hit) ? 'お気に入りから外す' : 'お気に入りに追加'"
-        :title="isFavorite(hit) ? 'お気に入りから外す' : 'お気に入りに追加'"
+        :aria-pressed="favorite"
+        :aria-label="favorite ? 'お気に入りから外す' : 'お気に入りに追加'"
+        :title="favorite ? 'お気に入りから外す' : 'お気に入りに追加'"
         @click="toggle(hit)"
       >
-        {{ isFavorite(hit) ? '★' : '☆' }}
+        {{ favorite ? '★' : '☆' }}
       </button>
     </header>
     <p v-if="help" class="note help">{{ help === 'ai' ? AI_HELP : badgeHelp }}</p>

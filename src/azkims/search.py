@@ -384,7 +384,7 @@ def _driver(terms: list[SearchTerm]) -> str | None:
     """一致を発言の番号順に 1 行ずつ出す索引。LIMIT を付けると、一致を全部読まずにそこで止まる。
 
     3 文字以上の語を含む検索は utterances_fts をドライバにし（残りの 2 文字語は語索引で絞る）、
-    2 文字の語 1 つだけのときは reading_words_fts をドライバにする。
+    2 文字の語だけの検索（1 語・複数語とも）は reading_words_fts をドライバにする。
     """
     if any(_is_fts_term(t) for t in terms) and all(
         _is_fts_term(t)
@@ -392,7 +392,7 @@ def _driver(terms: list[SearchTerm]) -> str | None:
         for t in terms
     ):
         return "utterances_fts"
-    if len(terms) == 1 and _words_only(terms[0]):
+    if terms and all(_words_only(t) for t in terms):
         return "reading_words_fts"
     return None
 
@@ -500,10 +500,10 @@ def _matching_sql(
                 where.append(cond[0])
                 params += cond[1]
     elif driver:
-        # 2 文字の語 1 つ（ある、いや）は語単位の読み索引から順に読む。以前は IN (SELECT ...) で一致を一時表に
-        # 全部読んでいて（ある 39,833 行）、件数の上限や LIMIT を付けても止まらなかった（ISS-23）
+        # 2 文字の語だけの検索（ある、ある いや）は語単位の読み索引から順に読む。以前は IN (SELECT ...) で
+        # 一致を一時表に全部読んでいて、件数の上限や LIMIT を付けても止まらなかった（ISS-23 / ISS-25）
         where.append(f"{driver} MATCH ?")
-        params.append(_phrase(terms[0].reading) + " *")
+        params.append(" AND ".join(_phrase(t.reading) + " *" for t in terms))
     elif use_index:
         for sql, values in conditions:
             where.append(sql)
@@ -572,6 +572,32 @@ def _prepare(terms: list[SearchTerm], use_reading: bool) -> list[SearchTerm]:
     return terms if use_reading else [SearchTerm(t.surface, "") for t in terms]
 
 
+def count_tiers_sql(
+    conn: sqlite3.Connection,
+    terms: list[SearchTerm],
+    *,
+    title: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    use_reading: bool = True,
+    limit: int | None = None,
+    meta: dict[str, str] | None = None,
+    exclude_video_ids: frozenset[str] = frozenset(),
+) -> tuple[str, list]:
+    """count_tiers 用の (SQL, params) を組み立てる（バッチ実行と共有）。"""
+    terms = _prepare(terms, use_reading)
+    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
+    inner, params = _matching_sql(
+        terms, title, date_from, date_to, streams=streams, exclude_video_ids=exclude_video_ids
+    )
+    if limit is not None:
+        driver = _driver(terms)
+        # 索引の番号で並べると、索引が番号順に出すので並べ替えずに limit 件で止まる（search と同じ）
+        inner += f" ORDER BY {driver}.rowid LIMIT ?" if driver else " LIMIT ?"
+        params = [*params, limit]
+    return f"SELECT tier, COUNT(*) FROM ({inner}) GROUP BY tier", params
+
+
 def count_tiers(
     conn: sqlite3.Connection,
     terms: list[SearchTerm],
@@ -589,20 +615,19 @@ def count_tiers(
     limit を渡すと、一致した発言を番号順（build が新しい順に振る）に limit 件まで数えて止める。合計が limit なら、
     一致は limit 件以上ある（件数はその limit 件の中のもの）。一致を全部読まないため（ISS-23）。
     """
-    terms = _prepare(terms, use_reading)
-    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
-    inner, params = _matching_sql(
-        terms, title, date_from, date_to, streams=streams, exclude_video_ids=exclude_video_ids
+    sql, params = count_tiers_sql(
+        conn,
+        terms,
+        title=title,
+        date_from=date_from,
+        date_to=date_to,
+        use_reading=use_reading,
+        limit=limit,
+        meta=meta,
+        exclude_video_ids=exclude_video_ids,
     )
-    if limit is not None:
-        driver = _driver(terms)
-        # 索引の番号で並べると、索引が番号順に出すので並べ替えずに limit 件で止まる（search と同じ）
-        inner += f" ORDER BY {driver}.rowid LIMIT ?" if driver else " LIMIT ?"
-        params = [*params, limit]
     counts = dict.fromkeys(TIER_LABELS, 0)
-    counts.update(
-        conn.execute(f"SELECT tier, COUNT(*) FROM ({inner}) GROUP BY tier", params).fetchall()
-    )
+    counts.update(conn.execute(sql, params).fetchall())
     return counts
 
 
@@ -739,31 +764,16 @@ class TimestampHit:
         return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
-def search_timestamps(
-    conn: sqlite3.Connection,
+def _ts_rows_sql(
     terms: list[SearchTerm],
     *,
-    title: str | None = None,
-    date_from: str | None = None,
-    date_to: str | None = None,
-    limit: int = 20,
-    offset: int = 0,
-    use_reading: bool = True,
-    count: bool = True,
-    count_limit: int | None = None,
-    sort: str = "new",
-    exclude_video_ids: frozenset[str] = frozenset(),
-) -> tuple[list[TimestampHit], int | None]:
-    """人が書いたタイムスタンプコメントを検索する。(hits, 総件数) を返す。
-
-    表記一致（tier 0）→ 語単位の読み一致（tier 3）→ 部分的な読み一致（tier 5）の順。同じ tier の中は sort の順
-    （古い順のときだけ配信日の古い順。2026-11-11、ISS-09。関連度順は画面から外したので新しい順と同じ）。
-    どちらも一致をすべて読むので、要らない方は省く: count=False なら総件数は None、limit=0 なら hits は空。
-    count_limit を渡すと、総件数は count_limit 件まで数えて止める（count_tiers と同じ。ISS-23）。
-    """
-    order = _ts_order(sort, "upload_date", "sec")
-    terms = _prepare(terms, use_reading)
-    where = ["s.excluded_reason IS NULL"]
+    title: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    streams: bool,
+    exclude_video_ids: frozenset[str],
+) -> tuple[str, list]:
+    where = ["s.excluded_reason IS NULL"] if streams else ["1"]
     params: list = []
     conditions = [_index_condition(t, "e.id", "ts_fts", "text", "ts_words_fts") for t in terms]
     use_index = all(conditions)
@@ -779,8 +789,95 @@ def search_timestamps(
                 arms.append(f"ts_fts.reading {_LIKE}")
                 params.append(_like(t.reading))
             where.append("(" + " OR ".join(arms) + ")")
-    _filter_stream(where, params, title, date_from, date_to)
+    if streams:
+        _filter_stream(where, params, title, date_from, date_to)
     _filter_excluded_videos(where, params, "e.video_id", exclude_video_ids)
+    join = "JOIN streams s ON s.video_id = e.video_id" if streams else ""
+    rows_sql = f"""
+        FROM {"ts_entries e" if use_index else "ts_fts JOIN ts_entries e ON e.id = ts_fts.rowid"}
+        {join}
+        WHERE {" AND ".join(where)}
+    """
+    return rows_sql, params
+
+
+def count_timestamps_sql(
+    conn: sqlite3.Connection,
+    terms: list[SearchTerm],
+    *,
+    title: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    use_reading: bool = True,
+    count_limit: int | None = None,
+    meta: dict[str, str] | None = None,
+    exclude_video_ids: frozenset[str] = frozenset(),
+) -> tuple[str, list]:
+    """タイムスタンプ件数カウント用の (SQL, params)。included_only かつ絞り込みなしなら streams 結合を省く。"""
+    prepared = _prepare(terms, use_reading)
+    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
+    rows_sql, params = _ts_rows_sql(
+        prepared,
+        title=title,
+        date_from=date_from,
+        date_to=date_to,
+        streams=streams,
+        exclude_video_ids=exclude_video_ids,
+    )
+    capped = " LIMIT ?" if count_limit is not None else ""
+    extra = [count_limit] if count_limit is not None else []
+    return f"SELECT COUNT(*) FROM (SELECT 1 {rows_sql}{capped})", [*params, *extra]
+
+
+def search_timestamps(
+    conn: sqlite3.Connection,
+    terms: list[SearchTerm],
+    *,
+    title: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    use_reading: bool = True,
+    count: bool = True,
+    count_limit: int | None = None,
+    sort: str = "new",
+    meta: dict[str, str] | None = None,
+    exclude_video_ids: frozenset[str] = frozenset(),
+) -> tuple[list[TimestampHit], int | None]:
+    """人が書いたタイムスタンプコメントを検索する。(hits, 総件数) を返す。
+
+    表記一致（tier 0）→ 語単位の読み一致（tier 3）→ 部分的な読み一致（tier 5）の順。同じ tier の中は sort の順
+    （古い順のときだけ配信日の古い順。2026-11-11、ISS-09。関連度順は画面から外したので新しい順と同じ）。
+    どちらも一致をすべて読むので、要らない方は省く: count=False なら総件数は None、limit=0 なら hits は空。
+    count_limit を渡すと、総件数は count_limit 件まで数えて止める（count_tiers と同じ。ISS-23）。
+    """
+    order = _ts_order(sort, "upload_date", "sec")
+    terms = _prepare(terms, use_reading)
+    if limit == 0:
+        if not count:
+            return [], None
+        sql, params = count_timestamps_sql(
+            conn,
+            terms,
+            title=title,
+            date_from=date_from,
+            date_to=date_to,
+            use_reading=use_reading,
+            count_limit=count_limit,
+            meta=meta,
+            exclude_video_ids=exclude_video_ids,
+        )
+        return [], conn.execute(sql, params).fetchone()[0]
+
+    rows_sql, params = _ts_rows_sql(
+        terms,
+        title=title,
+        date_from=date_from,
+        date_to=date_to,
+        streams=True,
+        exclude_video_ids=exclude_video_ids,
+    )
 
     tier_exprs, tier_params = [], []
     for t in terms:
@@ -796,11 +893,6 @@ def search_timestamps(
         tier_exprs.append(case + f"ELSE {TIER_READING_PART} END")
     tier_sql = tier_exprs[0] if len(tier_exprs) == 1 else f"max({', '.join(tier_exprs)})"
 
-    rows_sql = f"""
-        FROM {"ts_entries e" if use_index else "ts_fts JOIN ts_entries e ON e.id = ts_fts.rowid"}
-        JOIN streams s ON s.video_id = e.video_id
-        WHERE {" AND ".join(where)}
-    """
     inner = f"""
         SELECT e.id, e.video_id, s.title, s.upload_date, e.sec, e.text, e.quotes,
                {tier_sql} AS tier
@@ -815,14 +907,10 @@ def search_timestamps(
         total = conn.execute(
             f"SELECT COUNT(*) FROM (SELECT 1 {rows_sql}{capped})", [*params, *extra]
         ).fetchone()[0]
-    rows = (
-        conn.execute(
-            f"SELECT * FROM ({inner}) ORDER BY tier, {order} LIMIT ? OFFSET ?",
-            [*all_params, limit, offset],
-        ).fetchall()
-        if limit
-        else []
-    )
+    rows = conn.execute(
+        f"SELECT * FROM ({inner}) ORDER BY tier, {order} LIMIT ? OFFSET ?",
+        [*all_params, limit, offset],
+    ).fetchall()
     hits = [
         TimestampHit(
             entry_id=r["id"],
@@ -962,7 +1050,7 @@ def _related_from(
     return sql, params, id_col
 
 
-def count_related(
+def count_related_sql(
     conn: sqlite3.Connection,
     q: RelatedQuery,
     confident: int,
@@ -973,7 +1061,7 @@ def count_related(
     date_to: str | None = None,
     meta: dict[str, str] | None = None,
     exclude_video_ids: frozenset[str] = frozenset(),
-) -> int:
+) -> tuple[str, list]:
     streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
     sql, params, id_col = _related_from(
         q,
@@ -986,7 +1074,61 @@ def count_related(
         need_utterances=False,
         exclude_video_ids=exclude_video_ids,
     )
-    return conn.execute(f"SELECT COUNT(DISTINCT {id_col}) {sql}", params).fetchone()[0]
+    return f"SELECT COUNT(DISTINCT {id_col}) {sql}", params
+
+
+def count_related(
+    conn: sqlite3.Connection,
+    q: RelatedQuery,
+    confident: int,
+    *,
+    word: str | None = None,
+    title: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    meta: dict[str, str] | None = None,
+    exclude_video_ids: frozenset[str] = frozenset(),
+) -> int:
+    sql, params = count_related_sql(
+        conn,
+        q,
+        confident,
+        word=word,
+        title=title,
+        date_from=date_from,
+        date_to=date_to,
+        meta=meta,
+        exclude_video_ids=exclude_video_ids,
+    )
+    return conn.execute(sql, params).fetchone()[0]
+
+
+def related_word_counts_sql(
+    conn: sqlite3.Connection,
+    q: RelatedQuery,
+    *,
+    title: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    meta: dict[str, str] | None = None,
+    exclude_video_ids: frozenset[str] = frozenset(),
+) -> tuple[str, list]:
+    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
+    sql, params, id_col = _related_from(
+        q,
+        1,
+        None,
+        title,
+        date_from,
+        date_to,
+        need_streams=streams,
+        need_utterances=False,
+        exclude_video_ids=exclude_video_ids,
+    )
+    return (
+        f"SELECT r.word, COUNT(DISTINCT {id_col}) n {sql} GROUP BY r.word ORDER BY n DESC, r.word",
+        params,
+    )
 
 
 def related_word_counts(
@@ -1000,25 +1142,16 @@ def related_word_counts(
     exclude_video_ids: frozenset[str] = frozenset(),
 ) -> list[tuple[str, int]]:
     """関連語タブの語ごとの件数（多い順）。"""
-    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
-    sql, params, id_col = _related_from(
+    sql, params = related_word_counts_sql(
+        conn,
         q,
-        1,
-        None,
-        title,
-        date_from,
-        date_to,
-        need_streams=streams,
-        need_utterances=False,
+        title=title,
+        date_from=date_from,
+        date_to=date_to,
+        meta=meta,
         exclude_video_ids=exclude_video_ids,
     )
-    return [
-        (r[0], r[1])
-        for r in conn.execute(
-            f"SELECT r.word, COUNT(DISTINCT {id_col}) n {sql} GROUP BY r.word ORDER BY n DESC, r.word",
-            params,
-        )
-    ]
+    return [(r[0], r[1]) for r in conn.execute(sql, params)]
 
 
 def search_related(
@@ -1078,6 +1211,67 @@ def search_related(
     ]
 
 
+def _related_ts_from(
+    q: RelatedQuery,
+    word: str | None,
+    title: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    *,
+    streams: bool = True,
+    exclude_video_ids: frozenset[str] = frozenset(),
+) -> tuple[str, list]:
+    where = ["r.tag = ?", "r.confident = 1"]
+    if streams:
+        where.append("s.excluded_reason IS NULL")
+    params: list = [q.tag]
+    # 検索語が全部書かれているタイムスタンプは、タイムスタンプ検索の本体で出ている
+    missing = " OR ".join("instr(lower(e.text), ?) = 0" for _ in q.terms)
+    where.append(f"({missing})")
+    params += [t.surface.lower() for t in q.terms]
+    for t in q.rest:
+        where.append("instr(lower(e.text), ?) > 0")
+        params.append(t.surface.lower())
+    if word:
+        where.append("r.word = ?")
+        params.append(word)
+    if streams:
+        _filter_stream(where, params, title, date_from, date_to)
+    _filter_excluded_videos(where, params, "e.video_id", exclude_video_ids)
+    join_streams = "JOIN streams s ON s.video_id = e.video_id" if streams else ""
+    sql = f"""
+        FROM related_ts_hits r
+        JOIN ts_entries e ON e.id = r.entry_id
+        {join_streams}
+        WHERE {" AND ".join(where)}
+    """
+    return sql, params
+
+
+def count_related_ts_sql(
+    conn: sqlite3.Connection,
+    q: RelatedQuery,
+    *,
+    word: str | None = None,
+    title: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    meta: dict[str, str] | None = None,
+    exclude_video_ids: frozenset[str] = frozenset(),
+) -> tuple[str, list]:
+    streams = bool(title or date_from or date_to) or not _included_only(conn, meta)
+    sql, params = _related_ts_from(
+        q,
+        word,
+        title,
+        date_from,
+        date_to,
+        streams=streams,
+        exclude_video_ids=exclude_video_ids,
+    )
+    return f"SELECT COUNT(DISTINCT e.id) {sql}", params
+
+
 def search_related_ts(
     conn: sqlite3.Connection,
     q: RelatedQuery,
@@ -1090,6 +1284,7 @@ def search_related_ts(
     offset: int = 0,
     count: bool = True,
     sort: str = "new",
+    meta: dict[str, str] | None = None,
     exclude_video_ids: frozenset[str] = frozenset(),
 ) -> tuple[list[TimestampHit], int | None]:
     """タイムスタンプの関連語の一致（確からしいものだけ）。(hits, 総件数) を返す。
@@ -1097,41 +1292,40 @@ def search_related_ts(
     count=False なら総件数は None、limit=0 なら hits は空（search_timestamps と同じ）。
     """
     order = _ts_order(sort, "s.upload_date", "e.sec")
-    where = ["r.tag = ?", "r.confident = 1", "s.excluded_reason IS NULL"]
-    params: list = [q.tag]
-    # 検索語が全部書かれているタイムスタンプは、タイムスタンプ検索の本体で出ている
-    missing = " OR ".join("instr(lower(e.text), ?) = 0" for _ in q.terms)
-    where.append(f"({missing})")
-    params += [t.surface.lower() for t in q.terms]
-    for t in q.rest:
-        where.append("instr(lower(e.text), ?) > 0")
-        params.append(t.surface.lower())
-    if word:
-        where.append("r.word = ?")
-        params.append(word)
-    _filter_stream(where, params, title, date_from, date_to)
-    _filter_excluded_videos(where, params, "e.video_id", exclude_video_ids)
-    sql = f"""
-        FROM related_ts_hits r
-        JOIN ts_entries e ON e.id = r.entry_id
-        JOIN streams s ON s.video_id = e.video_id
-        WHERE {" AND ".join(where)}
-    """
+    if limit == 0:
+        if not count:
+            return [], None
+        sql, params = count_related_ts_sql(
+            conn,
+            q,
+            word=word,
+            title=title,
+            date_from=date_from,
+            date_to=date_to,
+            meta=meta,
+            exclude_video_ids=exclude_video_ids,
+        )
+        return [], conn.execute(sql, params).fetchone()[0]
+    sql, params = _related_ts_from(
+        q,
+        word,
+        title,
+        date_from,
+        date_to,
+        streams=True,
+        exclude_video_ids=exclude_video_ids,
+    )
     total = (
         conn.execute(f"SELECT COUNT(DISTINCT e.id) {sql}", params).fetchone()[0] if count else None
     )
-    rows = (
-        conn.execute(
-            f"""
-            SELECT e.id, e.video_id, s.title, s.upload_date, e.sec, e.text, e.quotes,
-                   group_concat(DISTINCT r.word) AS words
-            {sql} GROUP BY e.id ORDER BY {order} LIMIT ? OFFSET ?
-            """,
-            [*params, limit, offset],
-        ).fetchall()
-        if limit
-        else []
-    )
+    rows = conn.execute(
+        f"""
+        SELECT e.id, e.video_id, s.title, s.upload_date, e.sec, e.text, e.quotes,
+               group_concat(DISTINCT r.word) AS words
+        {sql} GROUP BY e.id ORDER BY {order} LIMIT ? OFFSET ?
+        """,
+        [*params, limit, offset],
+    ).fetchall()
     hits = [
         TimestampHit(
             entry_id=r["id"],

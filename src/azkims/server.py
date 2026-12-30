@@ -42,12 +42,14 @@ from azkims.search import (
     TIER_LABELS,
     TIER_READOUT,
     QueryError,
-    count_related,
-    count_tiers,
+    count_related_sql,
+    count_related_ts_sql,
+    count_tiers_sql,
+    count_timestamps_sql,
     parse_query,
     read_meta,
     related_query,
-    related_word_counts,
+    related_word_counts_sql,
     ruby_segments,
     search,
     search_related,
@@ -55,7 +57,7 @@ from azkims.search import (
     search_timestamps,
     tab_count,
 )
-from azkims.turso import TursoConnection, TursoError
+from azkims.turso import TursoConnection, TursoError, run_batch
 
 DIST_DIR = PROJECT_ROOT / "web" / "dist"
 MAX_LIMIT = 50
@@ -146,18 +148,28 @@ class SearchService:
         self.hidden_video_ids = (
             moderation.load_hidden_video_ids() if hidden_video_ids is None else hidden_video_ids
         )
-        words = (
+        self._blocked_words = (
             moderation.load_blocked_words(cfg.data_dir, include_file=not immutable)
             if blocked_queries is None
-            else blocked_queries
+            else list(blocked_queries)
         )
-        self.blocklist = moderation.QueryBlocklist.build(words, self.converter)
-        # Sudachi の tokenizer はスレッド間で共有しない
+        # Sudachi の tokenizer はスレッド間で共有しない。抑止語の読み構築も初回 search まで遅延させる
         self._lock = threading.Lock()
+        self._blocklist: moderation.QueryBlocklist | None = None
         self._cache_lock = threading.Lock()
         self._meta_cache: dict[str, str] | None = None
         self._stats_cache: dict | None = None
         self._members_cache: dict | None = None
+
+    @property
+    def blocklist(self) -> moderation.QueryBlocklist:
+        if self._blocklist is None:
+            with self._lock:
+                if self._blocklist is None:
+                    self._blocklist = moderation.QueryBlocklist.build(
+                        self._blocked_words, self.converter
+                    )
+        return self._blocklist
 
     def _get_meta(self, conn) -> dict[str, str]:
         if self.immutable:
@@ -222,7 +234,12 @@ class SearchService:
         try:
             with self._lock:
                 terms = parse_query(query, self.converter, exact=exact)
-            if self.blocklist.matches(query, terms):
+                if self._blocklist is None:
+                    self._blocklist = moderation.QueryBlocklist.build(
+                        self._blocked_words, self.converter
+                    )
+                blocked = self._blocklist.matches(query, terms)
+            if blocked:
                 return {
                     "terms": [asdict(t) for t in terms],
                     "related": None,
@@ -240,11 +257,25 @@ class SearchService:
                 meta = self._get_meta(conn)
                 counts = tiers = related = capped = None
                 if with_counts:
+                    # 件数系の 2〜6 クエリを 1 回のパイプライン往復でまとめて実行する
                     # 件数は上限まで数えて止める。止めたものは capped に入れ、画面は「以上」の意味で + を付ける（ISS-23）
-                    tiers = count_tiers(conn, terms, limit=COUNT_LIMIT, meta=meta, **filters)
-                    ts_total = search_timestamps(
-                        conn, terms, limit=0, count_limit=COUNT_LIMIT, **filters
-                    )[1]
+                    batch = [
+                        count_tiers_sql(conn, terms, limit=COUNT_LIMIT, meta=meta, **filters),
+                        count_timestamps_sql(
+                            conn, terms, count_limit=COUNT_LIMIT, meta=meta, **filters
+                        ),
+                    ]
+                    if rq:
+                        batch += [
+                            count_related_sql(conn, rq, 1, meta=meta, **filters),
+                            count_related_sql(conn, rq, 0, meta=meta, **filters),
+                            related_word_counts_sql(conn, rq, meta=meta, **filters),
+                            count_related_ts_sql(conn, rq, meta=meta, **filters),
+                        ]
+                    cursors = run_batch(conn, batch)
+                    tiers = dict.fromkeys(TIER_LABELS, 0)
+                    tiers.update(cursors[0].fetchall())
+                    ts_total = cursors[1].fetchone()[0]
                     capped = (
                         ["match", "maybe", "readout"] if sum(tiers.values()) >= COUNT_LIMIT else []
                     )
@@ -253,10 +284,10 @@ class SearchService:
                     related_count = related_extra = ts_extra = 0
                     word_counts: list[tuple[str, int]] = []
                     if rq:
-                        related_count = count_related(conn, rq, 1, meta=meta, **filters)
-                        related_extra = count_related(conn, rq, 0, meta=meta, **filters)
-                        word_counts = related_word_counts(conn, rq, meta=meta, **filters)
-                        ts_extra = search_related_ts(conn, rq, limit=0, **filters)[1]
+                        related_count = cursors[2].fetchone()[0]
+                        related_extra = cursors[3].fetchone()[0]
+                        word_counts = [(r[0], r[1]) for r in cursors[4].fetchall()]
+                        ts_extra = cursors[5].fetchone()[0]
                         related = {
                             "tag": rq.tag,
                             "words": [{"word": w, "count": n} for w, n in word_counts],
@@ -383,18 +414,27 @@ class SearchService:
                 ordered = sorted(self.hidden_video_ids)
                 hidden_clause = f" AND video_id NOT IN ({','.join('?' * len(ordered))})"
                 hidden_params = ordered
-            streams_n, lo, hi = conn.execute(
-                "SELECT COUNT(*), MIN(upload_date), MAX(upload_date) FROM streams "
-                f"WHERE {whisper.SEARCHABLE} AND excluded_reason IS NULL{hidden_clause}",
-                hidden_params,
-            ).fetchone()
-            meta_rows = {
-                r[0]: r[1]
-                for r in conn.execute(
-                    "SELECT key, value FROM meta "
-                    "WHERE key IN ('utterance_count', 'timestamp_count', 'built_at')"
-                ).fetchall()
-            }
+            streams_cur, meta_cur = run_batch(
+                conn,
+                [
+                    (
+                        (
+                            "SELECT COUNT(*), MIN(upload_date), MAX(upload_date) FROM streams "
+                            f"WHERE {whisper.SEARCHABLE} AND excluded_reason IS NULL{hidden_clause}"
+                        ),
+                        hidden_params,
+                    ),
+                    (
+                        (
+                            "SELECT key, value FROM meta "
+                            "WHERE key IN ('utterance_count', 'timestamp_count', 'built_at')"
+                        ),
+                        (),
+                    ),
+                ],
+            )
+            streams_n, lo, hi = streams_cur.fetchone()
+            meta_rows = {r[0]: r[1] for r in meta_cur.fetchall()}
             one = lambda sql: conn.execute(sql).fetchone()[0]
             # 全行を数えないよう、公開用 DB では export_slim_db が保存した件数を読む
             utt_n = int(meta_rows.get("utterance_count") or one("SELECT COUNT(*) FROM utterances"))

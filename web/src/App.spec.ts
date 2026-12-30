@@ -285,4 +285,36 @@ describe('loadMore and empty-query race safety', () => {
     expect(w.find('.tabs').exists()).toBe(false)
     w.unmount()
   })
+
+  it('reuses cached tab results when switching tabs back and forth', async () => {
+    const api = await import('./api')
+    vi.mocked(api.searchApi)
+      .mockResolvedValueOnce(response({ match: 2, related: 3 }, true))
+      .mockResolvedValueOnce({ ...response({ match: 2, related: 3 }, true), tab: 'related' })
+    const { w } = await open('/?q=開拓者')
+    const afterFirst = vi.mocked(api.searchApi).mock.calls.length
+    const relTab = w.findAll('.tabs button').find((b) => b.text().includes('関連語'))!
+    await relTab.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(api.searchApi).mock.calls.length).toBe(afterFirst + 1)
+    // 一致タブへ戻すときはキャッシュから即時復元し API を呼ばない
+    const matchTab = w.findAll('.tabs button').find((b) => b.text().includes('一致'))!
+    await matchTab.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(api.searchApi).mock.calls.length).toBe(afterFirst + 1)
+    w.unmount()
+  })
+
+  it('defers statsApi when opened directly on a search URL until returning to top', async () => {
+    const api = await import('./api')
+    vi.mocked(api.statsApi).mockClear()
+    next = response({ match: 1 })
+    const { w } = await open('/?q=開拓者')
+    expect(vi.mocked(api.statsApi)).not.toHaveBeenCalled()
+    history.replaceState(null, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await flushPromises()
+    expect(vi.mocked(api.statsApi)).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
 })

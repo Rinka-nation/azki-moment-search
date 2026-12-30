@@ -636,6 +636,13 @@ Cloudflare より先に Vercel を試す。当時は Turso が SQLite の FTS5 �
   - 2 文字語を含む複数語（3 文字以上の語が 1 つ以上ある場合）も `utterances_fts` をドライバにして `rowid` 順早期打ち切りを有効化、`readout` タブ（tier 固定）も `u.text_kept IS NOT NULL` と `rowid` 順早期打ち切りに対応、高速パスでの `tier_sql` 二重評価を解消。実 DB で `ある 開拓者` 216.6ms → 51.6ms、`開拓者 いや` 101.3ms → 46.5ms、`おもった` 160.2ms → 104.4ms、`readout ありがとう` 63.6ms → 9.5ms（件数 100% 一致）
   - `fuzzy_matches(utterance_id)` に `idx_fuzzy_utterance`（毎検索の 3,168 行フルスキャン解消）、`related_hits` を `(tag, confident, word, utterance_id)` のカバリング索引に拡張（公開 DB 作成時は不要な `idx_fuzzy_pair` を削除）
   - `SearchService(immutable=True)` で `meta`（`included_only` / `utterance_order` を 1 SQL で取得）・`stats()`（`COUNT`/`MIN`/`MAX` を 1 SQL 化）・`members()` をメモリキャッシュし、ウォーム時の不要な Turso 往復を削減
+- 2026-12-31 の追加最適化（マルチモデルレビューに基づく改善）:
+  - 2 文字語だけの複数語検索（`ある いや` など、ISS-25 の残課題）も `reading_words_fts` 1 MATCH + `rowid` 順早期打ち切りに対応（実 DB で `ある いや` ページ取得 22.1ms・件数 2,683 一致）
+  - Turso `/v2/pipeline` を複数 SQL のバッチ送信（`TursoConnection.execute_batch` / `run_batch`）に対応し、初回検索の件数系 2〜6 クエリおよび `stats()` の 2 クエリを各 1 往復に集約
+  - `QueryBlocklist` の読み変換を初回 `search()` まで遅延化し、`/api/stats`・`/api/members`・`/api/context` のコールドスタートから Sudachi 辞書ロードを排除
+  - `reading_words_fts`・`ts_words_fts` に `detail=none, columnsize=0` を追加（未使用の `*_docsize` 約 7.8 MB を削減）し、`export_slim_db` で両テーブルも `optimize` 実行
+  - `search_timestamps` / `search_related_ts` の件数カウント（`limit=0`）も `included_only` かつ絞り込みなし時は `streams` 結合を省略
+  - `vercel.json` でハッシュ付き `/assets/*` に `Cache-Control: public, max-age=31536000, immutable` を付与、フロントエンドで `App.vue` 検索キャッシュをタブ・関連語チップ往復でも再利用、`statsApi` 遅延、`ResultCard.vue` お気に入り判定 computed 化、`youtube-nocookie.com` 向け `dns-prefetch`、Vite `vendor-vue` チャンク分離を実施
 - 手順: `azkims bundle-vercel --turso --turso-export` → `data/turso_upload.sqlite` を Turso の画面からアップロード →
   Read Only のトークンを発行 → Vercel の Preview に `TURSO_URL` / `TURSO_TOKEN` を登録 → `deploy/` で `vercel deploy`。
   `vercel deploy` はリポジトリの最新のコミットの作者も送る。作者は GitHub のアカウントに登録した本当のアドレスにする

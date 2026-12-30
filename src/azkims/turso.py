@@ -128,21 +128,43 @@ class TursoConnection:
         raise AssertionError("unreachable")
 
     def execute(self, sql: str, params=()) -> Cursor:
-        stmt = {"sql": sql, "args": [encode_arg(p) for p in params]}
-        requests = [{"type": "execute", "stmt": stmt}, {"type": "close"}]
+        return self.execute_batch([(sql, params)])[0]
+
+    def execute_batch(self, statements: list[tuple[str, tuple | list]]) -> list[Cursor]:
+        """複数 SQL を /v2/pipeline の 1 HTTP 往復でまとめて実行する。"""
+        if not statements:
+            return []
+        requests: list[dict] = [
+            {
+                "type": "execute",
+                "stmt": {"sql": sql, "args": [encode_arg(p) for p in params]},
+            }
+            for sql, params in statements
+        ]
+        requests.append({"type": "close"})
         reply = self._post(json.dumps({"requests": requests}).encode())
-        try:
-            first = reply["results"][0]
-        except (KeyError, IndexError, TypeError) as e:
-            raise TursoError("Turso の応答形式が不正です") from e
-        if first.get("type") != "ok":
-            raise TursoError(f"SQL を実行できません: {str(first.get('error'))[:200]}")
-        try:
-            return Cursor(decode_result(first["response"]["result"]))
-        except (KeyError, TypeError) as e:
-            raise TursoError("Turso の結果形式が不正です") from e
+        results = reply.get("results") if isinstance(reply, dict) else None
+        if not isinstance(results, list) or len(results) < len(statements):
+            raise TursoError("Turso の応答形式が不正です")
+        cursors: list[Cursor] = []
+        for entry in results[: len(statements)]:
+            if not isinstance(entry, dict) or entry.get("type") != "ok":
+                err = entry.get("error") if isinstance(entry, dict) else entry
+                raise TursoError(f"SQL を実行できません: {str(err)[:200]}")
+            try:
+                cursors.append(Cursor(decode_result(entry["response"]["result"])))
+            except (KeyError, TypeError) as e:
+                raise TursoError("Turso の結果形式が不正です") from e
+        return cursors
 
     def close(self) -> None:
         if self._http is not None:
             self._http.close()
             self._http = None
+
+
+def run_batch(conn, statements: list[tuple[str, tuple | list]]):
+    """TursoConnection なら 1 往復のパイプラインで一括実行し、sqlite3 なら順次実行する。"""
+    if isinstance(conn, TursoConnection):
+        return conn.execute_batch(statements)
+    return [conn.execute(sql, params) for sql, params in statements]
