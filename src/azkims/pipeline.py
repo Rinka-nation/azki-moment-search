@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from azkims import db, manualfix, rules, songs, whisper, youtube
+from azkims import db, manualfix, moderation, rules, songs, whisper, youtube
 from azkims.captions import parse_captions
 from azkims.config import PROJECT_ROOT, Config
 from azkims.dictionary import Dictionary, Term, load_dictionary
@@ -52,6 +52,7 @@ MAX_CONSECUTIVE_ERRORS = 5
 
 
 def reclassify(conn: sqlite3.Connection, cfg: Config, video_id: str | None = None) -> None:
+    muted_videos = moderation.load_mute_rules(cfg.data_dir).videos
     if video_id is not None:
         r = conn.execute(
             "SELECT video_id, title, availability, live_status, excluded_reason "
@@ -61,9 +62,16 @@ def reclassify(conn: sqlite3.Connection, cfg: Config, video_id: str | None = Non
         if r is None:
             return
         reason = exclusion_reason(
-            r["video_id"], r["title"], r["availability"], r["live_status"], cfg
+            r["video_id"],
+            r["title"],
+            r["availability"],
+            r["live_status"],
+            cfg,
+            muted_videos=muted_videos,
         )
-        conn.execute("UPDATE streams SET excluded_reason = ? WHERE video_id = ?", (reason, video_id))
+        conn.execute(
+            "UPDATE streams SET excluded_reason = ? WHERE video_id = ?", (reason, video_id)
+        )
         if reason != r["excluded_reason"]:
             conn.execute("DELETE FROM meta WHERE key = ?", (INCLUDED_ONLY,))
         return
@@ -73,7 +81,12 @@ def reclassify(conn: sqlite3.Connection, cfg: Config, video_id: str | None = Non
         [
             (
                 exclusion_reason(
-                    r["video_id"], r["title"], r["availability"], r["live_status"], cfg
+                    r["video_id"],
+                    r["title"],
+                    r["availability"],
+                    r["live_status"],
+                    cfg,
+                    muted_videos=muted_videos,
                 ),
                 r["video_id"],
             )
@@ -84,12 +97,75 @@ def reclassify(conn: sqlite3.Connection, cfg: Config, video_id: str | None = Non
     conn.execute("DELETE FROM meta WHERE key = ?", (INCLUDED_ONLY,))
 
 
+def _sync_muted_videos(conn: sqlite3.Connection, cfg: Config, muted_videos: frozenset[str]) -> None:
+    """build 前に data/muted_ranges.tsv の配信単位除外を streams.excluded_reason へ反映する。"""
+    rows = conn.execute(
+        "SELECT video_id, title, availability, live_status, excluded_reason FROM streams"
+    ).fetchall()
+    updates: list[tuple[str | None, str]] = []
+    for r in rows:
+        vid = r["video_id"]
+        if vid in muted_videos:
+            if r["excluded_reason"] != "muted":
+                updates.append(("muted", vid))
+        elif r["excluded_reason"] == "muted":
+            reason = exclusion_reason(
+                vid, r["title"], r["availability"], r["live_status"], cfg, muted_videos=muted_videos
+            )
+            updates.append((reason, vid))
+    if updates:
+        with db.transaction(conn):
+            conn.executemany("UPDATE streams SET excluded_reason = ? WHERE video_id = ?", updates)
+            conn.execute("DELETE FROM meta WHERE key = ?", (INCLUDED_ONLY,))
+
+
+def _mark_removed_streams(conn: sqlite3.Connection, listed_ids: set[str], log: Log) -> int:
+    """全件 sync で一覧から消えた（非公開・削除された）配信を unavailable としてマークする。
+
+    YouTube 側の一時不調で一覧が欠けたときに誤って大量除外しないよう、
+    取得件数が既存比 80% 未満、または公開中配信の消失が過大な場合はスキップする。
+    """
+    if not listed_ids:
+        return 0
+    rows = conn.execute(
+        "SELECT video_id, excluded_reason FROM streams "
+        "WHERE COALESCE(availability, '') != 'unavailable'"
+    ).fetchall()
+    known_ids = {r["video_id"] for r in rows}
+    if not known_ids:
+        return 0
+    missing = known_ids - listed_ids
+    if not missing:
+        return 0
+    active_ids = {r["video_id"] for r in rows if r["excluded_reason"] is None}
+    missing_active = active_ids - listed_ids
+    too_short = len(listed_ids) < len(known_ids) * 0.8
+    too_many_active = len(active_ids) >= 10 and len(missing_active) > max(
+        3, int(len(active_ids) * 0.1)
+    )
+    if too_short or too_many_active:
+        log(
+            f"一覧の取得件数が少ないため非公開・削除の自動除外をスキップしました"
+            f"（一覧 {len(listed_ids)} 件 / 既知 {len(known_ids)} 件 / 公開中消失 {len(missing_active)} 件）"
+        )
+        return 0
+    conn.executemany(
+        "UPDATE streams SET availability = 'unavailable' WHERE video_id = ?",
+        [(vid,) for vid in sorted(missing)],
+    )
+    return len(missing)
+
+
 def sync(conn: sqlite3.Connection, cfg: Config, limit: int | None, log: Log) -> None:
     rows = youtube.list_channel(cfg.channel_url, limit=limit)
+    removed = 0
     with db.transaction(conn):
         db.upsert_listing(conn, rows)
+        if limit is None:
+            removed = _mark_removed_streams(conn, {r["video_id"] for r in rows}, log)
         reclassify(conn, cfg)
-    log(f"listed {len(rows)} streams")
+    extra = f" ({removed} unavailable)" if removed else ""
+    log(f"listed {len(rows)} streams{extra}")
 
 
 def fetch(
@@ -131,7 +207,8 @@ def fetch(
             status, error, meta = "no_captions", str(e.args[0]), e.args[1]
         except Exception as e:  # noqa: BLE001  1 配信の失敗で全体を止めない
             status, error = "error", f"{type(e).__name__}: {e}"
-        consecutive_errors = consecutive_errors + 1 if status == "error" else 0
+        unavailable = bool(error and youtube.is_unavailable(error))
+        consecutive_errors = consecutive_errors + 1 if status == "error" and not unavailable else 0
         if meta and meta.upload_date and meta.upload_date > newest:
             status, error = None, None  # 新しすぎる。未取得のまま残し、次回に取り直す
         with db.transaction(conn):
@@ -148,6 +225,11 @@ def fetch(
                         meta.live_status,
                         vid,
                     ),
+                )
+            elif unavailable:
+                conn.execute(
+                    "UPDATE streams SET availability = 'unavailable' WHERE video_id = ?",
+                    (vid,),
                 )
             conn.execute(
                 "UPDATE streams SET caption_status = ?, caption_error = ?, fetched_at = ? "
@@ -410,6 +492,8 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
     )
     manual = manualfix.load(manualfix.path_for(cfg.data_dir))
     manual_stats = manualfix.ApplyStats()
+    mute = moderation.load_mute_rules(cfg.data_dir)
+    _sync_muted_videos(conn, cfg, mute.videos)
     # 発言の番号を検索の「新しい順」と同じ並びにする（番号順に取れば一致を全部読まずに済む。search.UTTERANCE_ORDER）
     # 自動字幕が無い配信は、Whisper の結果があれば字幕と同じ扱いで入れる（whisper.py）
     _sync_whisper_status(conn, cfg)
@@ -419,7 +503,7 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
     ).fetchall()
     # 歌の区間の発言は入れない（歌詞は他の人の著作物。songs.py）
     song_ranges = songs.load(cfg.data_dir / "songs", {r["video_id"] for r in streams})
-    total_utt = total_fix = total_cand = total_readout = total_ai = total_song = 0
+    total_utt = total_fix = total_cand = total_readout = total_ai = total_song = total_muted = 0
     total_whisper = 0
     with db.transaction(conn):
         db.reset_utterances(conn)
@@ -442,6 +526,12 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
                     x for x in utts if not songs.overlaps(ranges, x[0].start_ms, x[0].end_ms)
                 ]
                 total_song += len(utts) - len(kept_utts)
+                utts = kept_utts
+            if m_ranges := mute.ranges.get(vid):
+                kept_utts = [
+                    x for x in utts if not songs.overlaps(m_ranges, x[0].start_ms, x[0].end_ms)
+                ]
+                total_muted += len(utts) - len(kept_utts)
                 utts = kept_utts
             topical = stream_topical(
                 [raw for _, raw in utts],
@@ -505,7 +595,7 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
                 total_fix += len(corrections)
                 total_cand += len(fuzzy)
                 total_readout += text_kept is not None
-        total_ts = _build_timestamps(conn, cfg, dictionary, converter)
+        total_ts = _build_timestamps(conn, cfg, dictionary, converter, mute.ranges)
         related = load_related(cfg.dictionary_dir, dictionary)
         rel_utt, rel_ts = build_index(conn, related, marks)
         # 画面の「ホロメンから探す」の一覧と期生の並び（/api/members）。推しマークは表示用に元の表記（異体字セレクタ付き）
@@ -533,6 +623,8 @@ def build(conn: sqlite3.Connection, cfg: Config, log: Log) -> None:
     if song_ranges:
         n = sum(len(r) for r in song_ranges.values())
         log(f"歌の区間: {len(song_ranges)} 配信の {n} 区間で、{total_song} 発言を外しました")
+    if total_muted:
+        log(f"除外区間: {total_muted} 発言を外しました")
     if manual or manual_stats.raw_changed:
         log(f"手で直した字幕: {len(manual)} 件のうち {manual_stats.used} 件を適用")
         for vid, ms in manual_stats.raw_changed:
@@ -605,23 +697,38 @@ def _stream_oshi_context(cfg: Config, video_id: str, dictionary, marks):
     )
 
 
-def _build_timestamps(conn, cfg: Config, dictionary, converter: ReadingConverter) -> int:
+def _build_timestamps(
+    conn,
+    cfg: Config,
+    dictionary,
+    converter: ReadingConverter,
+    muted_ranges: dict[str, list[tuple[int, int]]] | None = None,
+) -> int:
     total = 0
+    muted_ranges = muted_ranges or {}
     rows = conn.execute(
         "SELECT c.video_id FROM comment_fetch c JOIN streams s ON s.video_id = c.video_id "
         "WHERE c.status IN ('ok', 'editing') AND s.excluded_reason IS NULL"  # 書きかけ（editing）も今の版を使う
     ).fetchall()
     for row in rows:
-        path = cfg.comments_dir / f"{row['video_id']}.json"
+        vid = row["video_id"]
+        path = cfg.comments_dir / f"{vid}.json"
         if not path.exists():
             continue
+        m_ranges = muted_ranges.get(vid)
         comments = json.loads(path.read_text(encoding="utf-8"))
         for e in parse_comments(comments):
+            if (
+                m_ranges
+                and not e.is_note
+                and songs.overlaps(m_ranges, e.sec * 1000, e.sec * 1000 + 1)
+            ):
+                continue
             tokens = converter.tokens(e.text)
             fine = converter.tokens(e.text, fine=True)
             db.insert_ts_entry(
                 conn,
-                row["video_id"],
+                vid,
                 e.sec,
                 e.text,
                 list(e.quotes),

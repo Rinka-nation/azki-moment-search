@@ -39,4 +39,12 @@ describe('badge help', () => {
     await badge.trigger('click')
     expect(w.find('.help').exists()).toBe(false)
   })
+
+  it('shows a subtle auto-caption disclaimer on caption cards only', () => {
+    const cap = mount(ResultCard, { props: { hit: hit('原文', 0), words: [], playing: false } })
+    expect(cap.get('.caption-note').text()).toContain('YouTube自動字幕')
+    const tsHit: Hit = { ...hit('タイムスタンプ', 0), kind: 'timestamp' }
+    const ts = mount(ResultCard, { props: { hit: tsHit, words: [], playing: false } })
+    expect(ts.find('.caption-note').exists()).toBe(false)
+  })
 })

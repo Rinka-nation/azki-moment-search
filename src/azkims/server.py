@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from azkims import db, manualfix, whisper
+from azkims import db, manualfix, moderation, whisper
 from azkims.config import PROJECT_ROOT, Config
 from azkims.dictionary import load_dictionary
 from azkims.reading import ReadingConverter
@@ -124,15 +124,34 @@ def _page(primary, extra, cursor: str, limit: int) -> tuple[list, str | None]:
 class SearchService:
     """検索まわりの状態（辞書・Sudachi）を持つ。リクエストごとに読み取り専用で DB を開く。"""
 
-    def __init__(self, cfg: Config, immutable: bool = False, remote: tuple[str, str] | None = None):
+    def __init__(
+        self,
+        cfg: Config,
+        immutable: bool = False,
+        remote: tuple[str, str] | None = None,
+        *,
+        hidden_video_ids: frozenset[str] | None = None,
+        blocked_queries: list[str] | None = None,
+    ):
         """immutable: DB ファイルが書き換わらない環境（Vercel 等の読み取り専用 FS）。
-        remote: Turso の (URL, トークン)。あれば手元の DB ファイルを使わない。"""
+        remote: Turso の (URL, トークン)。あれば手元の DB ファイルを使わない。
+        hidden_video_ids: 即座に検索・前後発言・件数から隠す動画 ID（省略時は環境変数 HIDDEN_VIDEO_IDS）。
+        blocked_queries: サイレントに 0 件を返す検索語（省略時は環境変数 BLOCKED_QUERIES + ローカルでは data/blocked_queries.txt）。"""
         self.cfg = cfg
         self.immutable = immutable
         self.remote = remote
         dictionary = load_dictionary(cfg.dictionary_dir)
         self.converter = ReadingConverter(dictionary)
         self.related = load_related(cfg.dictionary_dir, dictionary)
+        self.hidden_video_ids = (
+            moderation.load_hidden_video_ids() if hidden_video_ids is None else hidden_video_ids
+        )
+        words = (
+            moderation.load_blocked_words(cfg.data_dir, include_file=not immutable)
+            if blocked_queries is None
+            else blocked_queries
+        )
+        self.blocklist = moderation.QueryBlocklist.build(words, self.converter)
         # Sudachi の tokenizer はスレッド間で共有しない
         self._lock = threading.Lock()
         self._cache_lock = threading.Lock()
@@ -193,6 +212,7 @@ class SearchService:
             "title": title,
             "date_from": date_from,
             "date_to": date_to,
+            "exclude_video_ids": self.hidden_video_ids,
         }
         word = params.get("word") or None
         if word and len(word) > MAX_WORD_CHARS:
@@ -202,6 +222,19 @@ class SearchService:
         try:
             with self._lock:
                 terms = parse_query(query, self.converter, exact=exact)
+            if self.blocklist.matches(query, terms):
+                return {
+                    "terms": [asdict(t) for t in terms],
+                    "related": None,
+                    "counts": dict.fromkeys(TABS, 0) if with_counts else None,
+                    "capped": [] if with_counts else None,
+                    "tiers": dict.fromkeys(TIER_LABELS.values(), 0) if with_counts else None,
+                    "tab": tab,
+                    "limit": limit,
+                    "cursor": None,
+                    "has_more": False,
+                    "hits": [],
+                }
             rq = None if exact else related_query(terms, self.related)
             with closing(self._connect()) as conn:
                 meta = self._get_meta(conn)
@@ -265,7 +298,9 @@ class SearchService:
                         )
                 else:
                     primary = lambda n, o: captions(
-                        search(conn, terms, tab=tab, sort=sort, limit=n, offset=o, meta=meta, **filters)
+                        search(
+                            conn, terms, tab=tab, sort=sort, limit=n, offset=o, meta=meta, **filters
+                        )
                     )
                     # もしかして の後ろに、話題でない配信の weak の語を続ける
                     if tab == "maybe" and rq:
@@ -296,6 +331,8 @@ class SearchService:
             raise ApiError("video_id が必要です")
         if not VIDEO_ID_RE.fullmatch(video_id):
             raise ApiError("video_id の形式が正しくありません")
+        if video_id in self.hidden_video_ids:
+            return {"video_id": video_id, "utterances": []}
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 f"SELECT u.id, u.start_ms, {RAW_SQL} AS text_raw, u.text, u.text_ai "
@@ -341,9 +378,15 @@ class SearchService:
                 if self._stats_cache is not None:
                     return self._stats_cache
         with closing(self._connect()) as conn:
+            hidden_clause, hidden_params = "", []
+            if self.hidden_video_ids:
+                ordered = sorted(self.hidden_video_ids)
+                hidden_clause = f" AND video_id NOT IN ({','.join('?' * len(ordered))})"
+                hidden_params = ordered
             streams_n, lo, hi = conn.execute(
                 "SELECT COUNT(*), MIN(upload_date), MAX(upload_date) FROM streams "
-                f"WHERE {whisper.SEARCHABLE} AND excluded_reason IS NULL"
+                f"WHERE {whisper.SEARCHABLE} AND excluded_reason IS NULL{hidden_clause}",
+                hidden_params,
             ).fetchone()
             meta_rows = {
                 r[0]: r[1]
@@ -491,9 +534,11 @@ def make_handler(
     cache: str = "no-store",
     hosts: frozenset[str] | None = None,
     editor: ManualEditor | None = None,
+    maintenance: str | None = None,
 ):
     """hosts: 受け付ける Host ヘッダー。ローカルの serve だけが渡す（公開側は Vercel が振り分ける）。
-    editor: 字幕を手で直す機能。ローカルの serve だけが渡す。無ければ /api/admin は 404、POST は受けない。"""
+    editor: 字幕を手で直す機能。ローカルの serve だけが渡す。無ければ /api/admin は 404、POST は受けない。
+    maintenance: メンテナンス時の応答文言（None のときは環境変数 MAINTENANCE_MODE を参照）。"""
     origins = frozenset(f"http://{h}" for h in hosts) if hosts else frozenset()
 
     class Handler(BaseHTTPRequestHandler):
@@ -553,6 +598,10 @@ def make_handler(
             if editor is not None:
                 routes["/api/admin"] = lambda _p: {"admin": True}
             if path in routes:
+                maint = maintenance if maintenance is not None else moderation.maintenance_message()
+                if maint and path != "/api/admin":
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": maint})
+                    return
                 try:
                     allowed = ALLOWED_PARAMS.get(path)
                     if allowed is not None:

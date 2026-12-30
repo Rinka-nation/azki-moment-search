@@ -25,6 +25,8 @@ INCLUDE = [
     "songs",
     "backup",
     "manual_fixes.jsonl",
+    "muted_ranges.tsv",
+    "blocked_queries.txt",
     "turso_active.json",
 ]
 KEEP = 4

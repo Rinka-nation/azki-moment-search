@@ -14,9 +14,24 @@ class CaptionsUnavailable(Exception):
 # bot 判定・レート制限のメッセージ。これが出たら続けると悪化するので止める
 _BLOCK_MARKERS = ("confirm you're not a bot", "HTTP Error 429", "Too Many Requests")
 
+# 非公開・削除・メン限化など、公開アーカイブとして取得できなくなった動画のメッセージ
+_UNAVAILABLE_MARKERS = (
+    "Private video",
+    "This video is private",
+    "Video unavailable",
+    "This video has been removed",
+    "This video is no longer available",
+    "Join this channel to get access to members-only content",
+    "members-only content",
+)
+
 
 def is_blocked(error: str) -> bool:
     return any(m.lower() in error.lower() for m in _BLOCK_MARKERS)
+
+
+def is_unavailable(error: str) -> bool:
+    return any(m.lower() in error.lower() for m in _UNAVAILABLE_MARKERS)
 
 
 @dataclass(frozen=True)

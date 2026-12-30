@@ -473,6 +473,13 @@ JS に移す手間から、Python のまま Vercel で動かすことにした�
   text_raw, label, tier, candidates[], quotes[]`
 - `GET /api/context?video_id&ms` → 前後 30 秒の発言
 - `GET /api/stats` → 配信数・発言数・タイムスタンプ数・期間・データ作成日時
+- 非公開の安全対策・緊急対応（`moderation.py`、2026-12-30。公開リポジトリに実データを載せないため git 管理外の `data/` と環境変数で制御）:
+  - `MAINTENANCE_MODE=1`（任意で `MAINTENANCE_MESSAGE`）で公開 `/api/*` を 503 メンテナンス応答（`Cache-Control: no-store`）に即切り替え
+  - `HIDDEN_VIDEO_IDS`（カンマ・空白区切り）で DB 再 build を待たずに特定配信を検索・件数・`/api/context`・`/api/stats` から即座に非表示
+  - `BLOCKED_QUERIES`（環境変数。手元の `azkims serve` では `data/blocked_queries.txt` も併用）に該当する検索語はエラーにせずサイレントに 200 OK の 0 件応答を返す
+  - `data/muted_ranges.tsv` で配信丸ごと除外または時間帯除外を build 時に適用（`publish.stale_inputs` / `content_fingerprint` も追従）
+  - 全件 `sync` でチャンネル一覧から消えた非公開・削除配信を安全装置つきで自動除外（`unavailable`）、再公開時は自動復帰
+  - ローカル監査ツール `tools/audit_captions.py` で誤認識・要注意語句を一括スキャンし `output/audit_report.md` に出力
 - `GET /api/members` → `{members: [{name, mark, nickname, count}], groups: [{name, members: [name]}]}`。
   画面の「ホロメンから探す」（2026-11-10）。ホロメン単体だけでユニットは載せない。字幕に出ない人も載せる
   （2026-11-13 霧島リンカさん。デビューしたばかりの人のため）。

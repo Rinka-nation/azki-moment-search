@@ -169,6 +169,9 @@ function play(sec: number) {
     </p>
 
     <p class="title" :title="hit.title">{{ hit.title }}</p>
+    <p v-if="hit.kind === 'caption'" class="caption-note">
+      ※YouTube自動字幕（誤りを含みます・内容は元配信でご確認ください）
+    </p>
 
     <div class="actions">
       <button
@@ -329,6 +332,12 @@ function play(sec: number) {
   color: var(--text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.caption-note {
+  margin: -4px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 .actions {

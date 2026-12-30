@@ -8,12 +8,22 @@ from azkims.config import Config
 
 
 def exclusion_reason(
-    video_id: str, title: str, availability: str | None, live_status: str | None, cfg: Config
+    video_id: str,
+    title: str,
+    availability: str | None,
+    live_status: str | None,
+    cfg: Config,
+    *,
+    muted_videos: frozenset[str] = frozenset(),
 ) -> str | None:
+    if video_id in muted_videos:
+        return "muted"
     if video_id in cfg.include_video_ids:
         return None
     if video_id in cfg.exclude_video_ids:
         return "manual"
+    if availability == "unavailable":
+        return "unavailable"
     folded = unicodedata.normalize("NFKC", title).lower()
     if _has_any(folded, cfg.no_clip_title_patterns):
         # 切り抜き禁止の配信。発言を検索に出すのも切り抜きに近いので入れない（2026-11-11 霧島リンカさん）

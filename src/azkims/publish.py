@@ -237,11 +237,12 @@ CONFIG_FILES = ("oshi_marks.toml", "config.toml", "config.example.toml")
 
 
 def _data_input_files(cfg: Config) -> list[Path]:
-    """build の結果を決める data/ 配下の入力ファイル（manual_fixes, songs, whisper）。"""
+    """build の結果を決める data/ 配下の入力ファイル（manual_fixes, muted_ranges, songs, whisper）。"""
     files: list[Path] = []
-    manual = cfg.data_dir / "manual_fixes.jsonl"
-    if manual.exists():
-        files.append(manual)
+    for name in ("manual_fixes.jsonl", "muted_ranges.tsv"):
+        p = cfg.data_dir / name
+        if p.exists():
+            files.append(p)
     songs_dir = cfg.data_dir / "songs"
     if songs_dir.exists():
         files += sorted(p for p in songs_dir.glob("*") if p.is_file())
@@ -286,7 +287,11 @@ def stale_inputs(cfg: Config, root: Path = PROJECT_ROOT) -> list[str]:
     web_index = root / "web" / "index.html"
     if web_index.is_file():
         web_sources.append(web_index)
-    if dist.exists() and web_sources and max(p.stat().st_mtime for p in web_sources) > dist.stat().st_mtime:
+    if (
+        dist.exists()
+        and web_sources
+        and max(p.stat().st_mtime for p in web_sources) > dist.stat().st_mtime
+    ):
         stale.append("web/src（npm run build で web/dist を作り直してください）")
     return stale
 

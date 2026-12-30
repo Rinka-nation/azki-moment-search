@@ -163,7 +163,10 @@ def upsert_listing(conn: sqlite3.Connection, rows: list[dict]) -> None:
         ON CONFLICT(video_id) DO UPDATE SET
             title = excluded.title,
             list_order = excluded.list_order,
-            availability = COALESCE(excluded.availability, streams.availability),
+            availability = CASE
+                WHEN streams.availability = 'unavailable' THEN excluded.availability
+                ELSE COALESCE(excluded.availability, streams.availability)
+            END,
             live_status = COALESCE(excluded.live_status, streams.live_status)
         """,
         rows,
