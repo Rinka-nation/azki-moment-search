@@ -32,6 +32,7 @@ describe('highlight', () => {
       { text: '開拓者', mark: true },
       { text: 'のみんな', mark: false },
     ])
+    expect(highlight('あああ', ['ああ'])).toEqual([{ text: 'あああ', mark: true }])
     expect(highlight('そのまま', [])).toEqual([{ text: 'そのまま', mark: false }])
   })
 })

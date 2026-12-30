@@ -24,7 +24,7 @@ export function highlight(text: string, words: string[]): Segment[] {
     let i = lower.indexOf(n)
     while (i !== -1) {
       marked.fill(true, i, i + n.length)
-      i = lower.indexOf(n, i + n.length)
+      i = lower.indexOf(n, i + 1)
     }
   }
   const out: Segment[] = []

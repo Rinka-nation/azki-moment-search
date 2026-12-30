@@ -160,8 +160,12 @@ export function withCounts(page: SearchPage, prev: SearchResponse): SearchRespon
   }
 }
 
-export function contextApi(videoId: string, ms: number): Promise<{ utterances: ContextUtterance[] }> {
-  return getJson('/api/context', { video_id: videoId, ms })
+export function contextApi(
+  videoId: string,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<{ utterances: ContextUtterance[] }> {
+  return getJson('/api/context', { video_id: videoId, ms }, signal)
 }
 
 export function statsApi(): Promise<Stats> {

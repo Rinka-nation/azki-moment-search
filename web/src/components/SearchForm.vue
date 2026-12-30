@@ -7,7 +7,7 @@ import MemberPicker from './MemberPicker.vue'
 
 const params = defineModel<SearchParams>({ required: true })
 // capped: 上限で数えるのを止めた件数（+ を付けて出す。ISS-23）
-defineProps<{ counts: Record<Tab, number> | null; capped: Tab[] }>()
+const props = defineProps<{ counts: Record<Tab, number> | null; capped: Tab[] }>()
 const emit = defineEmits<{ search: []; member: [member: Member]; tab: [tab: Tab] }>()
 
 // 検索欄の下は「ホロメン」「条件」の 2 つのボタンだけにし、中身は押したときだけ開く
@@ -62,6 +62,23 @@ defineExpose({ openMembers: () => (open.value = 'members') })
 function clearQuery() {
   params.value.q = ''
   qInput.value?.focus()
+}
+
+const kindCounts = computed(() => {
+  const counts = props.counts
+  if (!counts) return new Map<Tab, string>()
+  const res = { counts, capped: props.capped }
+  return new Map<Tab, string>(
+    kinds.filter((k) => k.id !== 'match').map((k) => [k.id, countText(res, k.id)]),
+  )
+})
+
+function syncDates(changedField: 'from' | 'to') {
+  const { from, to } = params.value
+  if (from && to && from > to) {
+    if (changedField === 'from') params.value.to = from
+    else params.value.from = to
+  }
 }
 
 function reset() {
@@ -125,8 +142,8 @@ function reset() {
           <input type="radio" name="kind" :checked="isKind(k.id)" @change="pickKind(k.id)" />
           <span class="kind-label">
             {{ k.label }}
-            <span v-if="counts && k.id !== 'match' && countText({ counts, capped }, k.id)" class="num">
-              {{ countText({ counts, capped }, k.id) }}
+            <span v-if="kindCounts.get(k.id)" class="num">
+              {{ kindCounts.get(k.id) }}
             </span>
             <small>{{ k.note }}</small>
           </span>
@@ -146,11 +163,11 @@ function reset() {
       <div class="dates">
         <label class="field">
           <span>開始日</span>
-          <input v-model="params.from" type="date" :max="params.to || undefined" />
+          <input v-model="params.from" type="date" :max="params.to || undefined" @change="syncDates('from')" />
         </label>
         <label class="field">
           <span>終了日</span>
-          <input v-model="params.to" type="date" :min="params.from || undefined" />
+          <input v-model="params.to" type="date" :min="params.from || undefined" @change="syncDates('to')" />
         </label>
       </div>
       <label class="check">
