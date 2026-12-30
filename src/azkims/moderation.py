@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +40,7 @@ _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _ENV_SPLIT_RE = re.compile(r"[\r\n,、]+")
 _ID_SPLIT_RE = re.compile(r"[\s,]+")
+_COMMENT_RE = re.compile(r"(?:^|\s)#.*$")
 
 
 @dataclass(frozen=True)
@@ -95,10 +97,22 @@ def load_mute_rules(data_dir: Path) -> MuteRules:
 
 
 def load_hidden_video_ids(env_value: str | None = None) -> frozenset[str]:
-    """環境変数 HIDDEN_VIDEO_IDS から即座に隠す動画 ID の集合を読む。"""
+    """環境変数 HIDDEN_VIDEO_IDS から即座に隠す動画 ID の集合を読む。不正な ID は警告を出して無視する。"""
     raw = os.environ.get("HIDDEN_VIDEO_IDS", "") if env_value is None else env_value
-    ids = [part.strip() for part in _ID_SPLIT_RE.split(raw) if part.strip()]
-    return frozenset(vid for vid in ids if _VIDEO_ID_RE.fullmatch(vid))
+    valid: set[str] = set()
+    for part in _ID_SPLIT_RE.split(raw):
+        vid = part.strip()
+        if not vid:
+            continue
+        if _VIDEO_ID_RE.fullmatch(vid):
+            valid.add(vid)
+        else:
+            print(
+                f"azkims: ignoring invalid HIDDEN_VIDEO_IDS entry: {vid[:32]!r}",
+                file=sys.stderr,
+                flush=True,
+            )
+    return frozenset(valid)
 
 
 def maintenance_message(
@@ -113,10 +127,10 @@ def maintenance_message(
 
 
 def parse_blocked_words_text(text: str, *, allow_commas: bool = False) -> list[str]:
-    """テキストから抑止語のリストを読む（# コメントと空行を除く）。"""
+    """テキストから抑止語のリストを読む（行頭・空白後の # コメントと空行を除く）。"""
     words: list[str] = []
     for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].strip()
+        line = _COMMENT_RE.sub("", raw_line).strip()
         if not line:
             continue
         parts = _ENV_SPLIT_RE.split(line) if allow_commas else [line]

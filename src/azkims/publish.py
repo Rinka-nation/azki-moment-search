@@ -339,7 +339,15 @@ def _state_path(cfg: Config) -> Path:
 
 def load_state(cfg: Config) -> dict:
     path = _state_path(cfg)
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise PublishError(f"状態ファイル {path.name} を読み込めません: {e}") from e
+    if not isinstance(data, dict):
+        raise PublishError(f"状態ファイル {path.name} の形式が不正です")
+    return data
 
 
 def _stream_ids(path: Path) -> set[str]:
@@ -495,7 +503,10 @@ def publish(
         _delete_quietly(platform, name, log)
         raise
 
-    old = {state.get("name"), state.get("production")} - {None, name}
+    old = {state.get("name"), state.get("production"), *(state.get("orphaned") or ())} - {
+        None,
+        name,
+    }
     # 本番切り替えが終わるまで fingerprint は前回のまま残す（本番だけ失敗したときに次回スキップされないように）
     new_state = {
         "name": name,
@@ -531,18 +542,19 @@ def publish(
                 f"本番の切り替えに失敗しました。本番は前の DB（{state.get('production')}）のままです"
             )
         raise
-    _save_state(
-        cfg,
-        {
-            **new_state,
-            "fingerprint": fingerprint,
-            "production": name,
-            "production_deployment": production,
-        },
-    )
+    final_state = {
+        **new_state,
+        "fingerprint": fingerprint,
+        "production": name,
+        "production_deployment": production,
+    }
+    _save_state(cfg, final_state)
     log(f"本番を切り替えました: {PRODUCTION_URL}（配信 {streams} 本）")
-    for db_name in sorted(old):
-        _delete_quietly(platform, db_name, log)
+    failed_deletes = [
+        db_name for db_name in sorted(old) if not _delete_quietly(platform, db_name, log)
+    ]
+    if failed_deletes:
+        _save_state(cfg, {**final_state, "orphaned": failed_deletes})
     report_deployments(vercel, log)
     return True
 
@@ -573,12 +585,14 @@ def _save_state(cfg: Config, state: dict) -> None:
     tmp.replace(path)
 
 
-def _delete_quietly(platform: TursoPlatform, name: str, log) -> None:
+def _delete_quietly(platform: TursoPlatform, name: str, log) -> bool:
     try:
         platform.delete(name)
         log(f"{name} を消しました")
+        return True
     except PublishError as e:
         log(f"{name} を消せませんでした。Turso の画面で確認してください: {e}")
+        return False
 
 
 def run(cfg: Config, log, force: bool = False) -> bool:

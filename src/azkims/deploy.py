@@ -139,9 +139,17 @@ def unpack_db(parts_dir: Path, dst: Path) -> Path:
     if not parts:
         raise FileNotFoundError(f"DB parts not found in {parts_dir}")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(".partial")
-    with gzip.GzipFile(fileobj=_Concat(parts)) as g, open(tmp, "wb") as out:
-        shutil.copyfileobj(g, out, 1024 * 1024)
+    with tempfile.NamedTemporaryFile(
+        dir=dst.parent, prefix=f"{dst.name}.", suffix=".partial", delete=False
+    ) as out:
+        tmp = Path(out.name)
+        try:
+            with gzip.GzipFile(fileobj=_Concat(parts)) as g:
+                shutil.copyfileobj(g, out, 1024 * 1024)
+        except Exception:
+            out.close()
+            tmp.unlink(missing_ok=True)
+            raise
     tmp.replace(dst)
     return dst
 

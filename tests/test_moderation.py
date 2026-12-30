@@ -400,3 +400,41 @@ def test_backup_data_includes_moderation_files(tmp_path):
     (tmp_path / "blocked_queries.txt").write_text("語句\n", encoding="utf-8")
     picked = {p.relative_to(tmp_path).as_posix() for p in mod.files(tmp_path)}
     assert {"muted_ranges.tsv", "blocked_queries.txt"} <= picked
+
+
+def test_hidden_video_ids_warns_on_invalid_entries(capsys):
+    ids = moderation.load_hidden_video_ids("valid_id-1, bad/id!, another123")
+    assert ids == frozenset({"valid_id-1", "another123"})
+    err = capsys.readouterr().err
+    assert "bad/id!" in err
+
+
+def test_blocked_words_preserves_embedded_hash():
+    words = moderation.parse_blocked_words_text(
+        "# 行頭コメント\nAZKi#1\nC# # インラインコメント\n通常語 # メモ\n"
+    )
+    assert words == ["AZKi#1", "C#", "通常語"]
+
+
+def test_unpack_db_uses_unique_temp_file_and_cleans_up_on_error(tmp_path):
+    from azkims.deploy import pack_db, unpack_db
+
+    src = tmp_path / "src.sqlite"
+    src.write_bytes(b"hello sqlite payload" * 100)
+    parts_dir = tmp_path / "parts"
+    pack_db(src, parts_dir)
+
+    dst = tmp_path / "out" / "azkims.sqlite"
+    unpack_db(parts_dir, dst)
+    assert dst.read_bytes() == src.read_bytes()
+    assert list(dst.parent.glob("*.partial")) == []
+
+    # 壊れた gzip で失敗しても .partial の残骸を残さない
+    bad_dir = tmp_path / "bad_parts"
+    bad_dir.mkdir()
+    (bad_dir / "azkims.sqlite.gz.000").write_bytes(b"not-a-gzip")
+    bad_dst = tmp_path / "bad_out" / "azkims.sqlite"
+    with pytest.raises(OSError):
+        unpack_db(bad_dir, bad_dst)
+    assert not bad_dst.exists()
+    assert list(bad_dst.parent.glob("*.partial")) == []

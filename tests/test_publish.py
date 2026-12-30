@@ -465,3 +465,61 @@ def test_stale_inputs_catches_manual_fixes_songs_whisper_and_web_public(cfg, tmp
     assert "manual.tsv" in stale
     assert "v1.json" in stale
     assert any(s.startswith("web/src") for s in stale)
+
+
+def test_load_state_wraps_corrupt_json_as_publish_error(cfg):
+    (cfg.data_dir / "turso_active.json").write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(PublishError):
+        publish.load_state(cfg)
+    (cfg.data_dir / "turso_active.json").write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(PublishError):
+        publish.load_state(cfg)
+
+
+def test_failed_old_db_delete_is_tracked_and_retried_next_publish(cfg):
+    (cfg.data_dir / "turso_active.json").write_text(
+        json.dumps({"name": "azkims-old", "production": "azkims-old", "fingerprint": "x"}),
+        encoding="utf-8",
+    )
+
+    class FlakyDeletePlatform(FakePlatform):
+        fail_delete = True
+
+        def delete(self, name):
+            self.events.append(("delete", name))
+            if self.fail_delete and name == "azkims-old":
+                raise PublishError("temporary delete error")
+
+    events1: list = []
+    p1 = FlakyDeletePlatform(events1)
+    assert (
+        publish.publish(
+            cfg,
+            lambda _m: None,
+            p1,
+            FakeVercel(events1),
+            now=lambda: datetime(2026, 12, 1, 1, 0, tzinfo=UTC),
+            sleep=lambda _s: None,
+        )
+        is True
+    )
+    state1 = publish.load_state(cfg)
+    assert state1.get("orphaned") == ["azkims-old"]
+
+    # 次回 publish で azkims-old も削除対象に含まれて片付く
+    events2: list = []
+    p2 = FakePlatform(events2)
+    assert (
+        publish.publish(
+            cfg,
+            lambda _m: None,
+            p2,
+            FakeVercel(events2),
+            force=True,
+            now=lambda: datetime(2026, 12, 1, 2, 0, tzinfo=UTC),
+            sleep=lambda _s: None,
+        )
+        is True
+    )
+    assert ("delete", "azkims-old") in events2
+    assert "orphaned" not in publish.load_state(cfg)
