@@ -777,9 +777,13 @@ def test_unknown_query_param_returns_400(service):
     assert headers["Cache-Control"] == "no-store"
     status, _, _ = _get(handler, "/api/stats?bust=1")
     assert status == 400
-    # Vercel rewrite 用の route パラメータは引き続き通る
+    # Vercel rewrite 用の route パラメータは /api/index 経由でも元パス保持でも通る（不一致の route は 400）
     status, _, body = _get(handler, "/api/index?route=stats")
     assert status == 200 and body["streams"] >= 0
+    status, _, body = _get(handler, "/api/stats?route=stats")
+    assert status == 200 and body["streams"] >= 0
+    status, _, _ = _get(handler, "/api/stats?route=other")
+    assert status == 400
 
 
 def test_invalid_video_id_word_and_reversed_dates(service):

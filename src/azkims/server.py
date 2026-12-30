@@ -538,9 +538,12 @@ def make_handler(
             url = urlparse(self.path)
             params = {k: v[0] for k, v in parse_qs(url.query).items()}
             path = url.path
-            # Vercel: /api/<route> は vercel.json の rewrite で /api/index?route=<route> に来る
+            # Vercel: /api/<route> は vercel.json の rewrite で ?route=<route> が付く。
+            # ランタイムによって path が /api/index.py の場合も、元の /api/<route> のままの場合もある
             if path.startswith("/api/index") and "route" in params:
                 path = "/api/" + params.pop("route")
+            elif "route" in params and path == "/api/" + params["route"]:
+                params.pop("route")
             routes = {
                 "/api/search": service.search,
                 "/api/context": service.context,

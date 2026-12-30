@@ -398,16 +398,19 @@ def smoke_deployment(
     vercel: VercelCli, deployment: str, streams: int, log, sleep=time.sleep
 ) -> None:
     stats: dict | None = None
+    last_detail = ""
     for attempt in range(1, VERIFY_ATTEMPTS + 1):
         try:
             got = vercel.get_json(deployment, "/api/stats")
             if isinstance(got, dict) and "streams" in got:
                 stats = got
                 break
-        except (KeyError, TypeError, ValueError, PublishError):
-            pass
+            last_detail = str(got)[:160]
+        except (KeyError, TypeError, ValueError, PublishError) as e:
+            last_detail = str(e)[:160]
         if attempt == VERIFY_ATTEMPTS:
-            raise PublishError("デプロイ先の確認に失敗しました: /api/stats")
+            suffix = f" ({last_detail})" if last_detail else ""
+            raise PublishError(f"デプロイ先の確認に失敗しました: /api/stats{suffix}")
         log(f"  デプロイ先の応答待ち（/api/stats、{attempt} 回目）…")
         sleep(RETRY_WAIT_SECONDS)
     assert stats is not None
@@ -416,15 +419,21 @@ def smoke_deployment(
     for label, params, ok in SMOKE_CHECKS:
         # 本番の切り替え直後の 1 回目は、検索の形でない応答が返って止まった（2026-11-10。直後に試すと正常）。
         # 温まるまでやり直す
+        last_detail = ""
         for attempt in range(1, VERIFY_ATTEMPTS + 1):
             try:
-                passed = bool(ok(vercel.get_json(deployment, "/api/search", params)))
-            except (KeyError, TypeError, ValueError, PublishError):
+                got = vercel.get_json(deployment, "/api/search", params)
+                passed = bool(ok(got))
+                if not passed:
+                    last_detail = str(got)[:160]
+            except (KeyError, TypeError, ValueError, PublishError) as e:
                 passed = False
+                last_detail = str(e)[:160]
             if passed:
                 break
             if attempt == VERIFY_ATTEMPTS:
-                raise PublishError(f"デプロイ先の確認に失敗しました: {label}")
+                suffix = f" ({last_detail})" if last_detail else ""
+                raise PublishError(f"デプロイ先の確認に失敗しました: {label}{suffix}")
             log(f"  デプロイ先の応答待ち（{label}、{attempt} 回目）…")
             sleep(RETRY_WAIT_SECONDS)
     log(f"デプロイ先の API を確認しました（配信 {streams} 本）")
