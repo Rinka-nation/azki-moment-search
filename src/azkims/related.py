@@ -138,7 +138,7 @@ def load_related(directory: Path, dictionary: Dictionary) -> Related:
     for u in units:
         own = [RelatedWord(u["name"], _forms(u["name"]), True), *_words(u, True), *_words(u, False)]
         for member in u["members"]:
-            # AZKi は全部の配信が本人なのでタグにしていない
+            # テスト用の最小構成など AZKi を [[member]] に置かない定義でも落ちないようにする
             if member in words:
                 words[member] += own
             elif member != "AZKi":

@@ -571,3 +571,22 @@ canonical = "あずナビボイス"
 reading = "あずなびぼいす"
 aliases = ["アズナビボイス"]
 category = "azki"   # AZKi のナビゲーションボイス企画
+
+[[term]]
+canonical = "おちちつついて"
+reading = "おちちつついて"
+aliases = ["おちち着いて", "おちち続いて", "落ちし、つついて"]
+category = "azki"   # 2024-12-11 ウツロマユ初出の噛み名言
+
+[[term]]
+canonical = "おちちつついた"
+reading = "おちちつついた"
+aliases = ["落ちちつついた"]
+category = "azki"   # おちちつついて の過去形
+
+[[term]]
+canonical = "かたつむり"
+reading = "かたつむり"
+aliases = ["片つり", "カつり", "片つまり", "カつ無理", "片無理", "風無理", "カつぶり", "カ積り"]
+category = "azki"   # 「無理無理かたつむり」や Undertale 等で自動字幕が頻発誤変換するため
+fuzzy = false

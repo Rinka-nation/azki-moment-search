@@ -699,7 +699,8 @@ def test_related_data_loads_with_nicknames():
     assert by_word["かなた"].strong and by_word["かなけん"].strong
     assert not by_word["天使"].strong
     assert rel.tag_of("すいちゃん").name == "星街すいせい"
-    assert rel.tag_of("AZKi") is None
+    assert rel.tag_of("AZKi").name == "AZKi"
+    assert rel.tag_of("あずきち").name == "AZKi"
     assert "Star Flower" not in rel.tags
 
 

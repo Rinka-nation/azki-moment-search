@@ -511,7 +511,8 @@ def test_member_list_groups_by_generation(tmp_path):
         "ロボ子さん",
         "さくらみこ",
         "星街すいせい",
-    ]  # AZKi は載せない
+        "AZKi",
+    ]
     assert groups["2期生"] == ["湊あくあ", "紫咲シオン", "百鬼あやめ", "癒月ちょこ", "大空スバル"]
     assert groups["4期生"][:2] == ["天音かなた", "桐生ココ"]
     assert "夜空メル" in groups["1期生"] and "火威青" in groups["ReGLOSS"]
@@ -519,7 +520,9 @@ def test_member_list_groups_by_generation(tmp_path):
     assert {"Tsukumo Sana", "Ceres Fauna", "Nanashi Mumei"} <= set(groups["Promise"])
     assert "白上フブキ" in groups["1期生"] and "白上フブキ" in groups["ゲーマーズ"]
     names = [m["name"] for m in got["members"]]
-    assert len(names) == len(set(names)) == 77  # 一覧は 1 人 1 件
+    assert len(names) == len(set(names)) == 78  # 一覧は 1 人 1 件
+    by_name = {m["name"]: m for m in got["members"]}
+    assert by_name["AZKi"]["mark"] == "⚒" and by_name["AZKi"]["nickname"] == "AZKi"
     assert names == list(dict.fromkeys(n for g in got["groups"] for n in g["members"]))
     assert not {"潤羽るしあ", "魔乃アロエ"} & set(names)
     # 画面は列の数をいちばん多い期生に揃えて 1 行に並べる。スマホで 1 行に収まるのは 6 人まで
