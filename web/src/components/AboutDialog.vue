@@ -26,6 +26,10 @@ defineExpose({ open: () => dialog.value?.showModal() })
       <p>
         AZKi さんの配信字幕から発言を検索し、その場面から再生できる非公式ファンツール（β版）です。
       </p>
+      <p>
+        AZKi さんの公式 YouTube チャンネル:
+        <a href="https://youtube.com/@azki" target="_blank" rel="noopener noreferrer">AZKi Channel（@azki）</a>
+      </p>
 
       <h3>ご注意</h3>
       <ul>
