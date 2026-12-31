@@ -100,8 +100,7 @@ weak = [
 name = "風真いろは"
 strong = [
   "じゃきんじゃきん",
-  "ぽこべぇ",
-  "ぽこべえ",
+  { word = "ぽこべぇ", forms = ["ぽこべえ", "ポコベエ"] },
   "かざま隊",
   "風真殿",
   "いろは殿",
@@ -367,8 +366,7 @@ weak = [
   "13日の金曜日",
   "FINE!!",
   "Play the Game",
-  "狐",
-  "キツネ",
+  { word = "狐", reading = "きつね" },
 ]
 
 [[member]]
@@ -517,7 +515,7 @@ weak = [
 name = "大神ミオ"
 strong = [
   "ミオファ",
-  "ミオしゃ",
+  { word = "ミオしゃ", reading = "みおしゃ" },
   "みおーん",
   "ミオママ",
   "こんばんみぉーん",
@@ -532,7 +530,6 @@ strong = [
   "My Sparkle",
   # 非公式 wiki（seesaawiki hololivetv）の【関連語】から、AZKi の字幕で確かめて採用（2026-11-10）
   "ビッグゴッドミオン",
-  "みおしゃ",
 ]
 weak = [
   "カメリア",
@@ -797,8 +794,7 @@ weak = [
 [[member]]
 name = "雪花ラミィ"
 strong = [
-  "雪民",
-  "ゆきみん",
+  { word = "雪民", reading = "ゆきみん" },
   "ラミィちゃん",
   "こんらみ",
   "顔が肝臓",
@@ -1355,9 +1351,9 @@ weak = [
 
 [[unit]]
 name = "SorAZ"
+reading = "そらあず"
 members = ["AZKi", "ときのそら"]
 strong = [
-  "ソラアズ",
   "紅藍クロニクル",
   { word = "Scale the walls", reading = "すけーるざうぉーるず" },
   "ハジメノイッポ",
@@ -1380,9 +1376,9 @@ weak = [
 
 [[unit]]
 name = "RosaMiA"
+reading = "ろざみあ"
 members = ["AZKi", "アキ・ローゼンタール"]
 strong = [
-  "ロザミア",
 ]
 weak = [
 ]
@@ -1404,9 +1400,9 @@ weak = [
 
 [[unit]]
 name = "miComet"
+reading = "みこめっと"
 members = ["さくらみこ", "星街すいせい"]
 strong = [
-  "みこめっと",
 ]
 weak = [
 ]
@@ -1423,8 +1419,7 @@ strong = [
   "暁闇エクスデス",
 ]
 weak = [
-  "holoX",
-  "ホロックス",
+  { word = "holoX", reading = "ほろっくす" },
 ]
 
 [[unit]]
@@ -1615,9 +1610,9 @@ weak = [
 
 [[unit]]
 name = "ReGLOSS"
+reading = "りぐろす"
 members = ["火威青", "音乃瀬奏", "一条莉々華", "儒烏風亭らでん", "轟はじめ"]
 strong = [
-  "リグロス",
 ]
 weak = [
   "Lucky Loud",
@@ -1626,17 +1621,16 @@ weak = [
 
 [[unit]]
 name = "FLOW GLOW"
+reading = "ふろーぐろー"
 members = ["響咲リオナ", "虎金妃笑虎", "水宮枢", "輪堂千速", "綺々羅々ヴィヴィ"]
 strong = [
-  "FLOMIE",
-  "フロウミー",
+  { word = "FLOMIE", reading = "ふろうみー" },
   "FG ROADSTER",
   "おフロ",
   "24K GOLD",
   "MAKE IT, BREAK IT",
 ]
 weak = [
-  "フローグロー",
   "LOAD",
   "good enough",
   "stay by my side",

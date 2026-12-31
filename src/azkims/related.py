@@ -136,14 +136,18 @@ def load_related(directory: Path, dictionary: Dictionary) -> Related:
         ]
     tags = []
     for u in units:
-        own = [RelatedWord(u["name"], _forms(u["name"]), True), *_words(u, True), *_words(u, False)]
+        u_forms = _forms(u["name"], u.get("reading", ""))
+        if u.get("forms"):
+            u_forms = tuple(sorted({*u_forms, *(_key(f) for f in u["forms"])}))
+        own = [RelatedWord(u["name"], u_forms, True), *_words(u, True), *_words(u, False)]
         for member in u["members"]:
             # テスト用の最小構成など AZKi を [[member]] に置かない定義でも落ちないようにする
             if member in words:
                 words[member] += own
             elif member != "AZKi":
                 raise DictionaryError(f"related: unknown member {member!r} in {u['name']!r}")
-        tags.append(Tag(u["name"], (u["name"],), tuple(own), tuple(u["members"])))
+        u_lookup = tuple(f for f in u_forms if f != _key(u["name"]))
+        tags.append(Tag(u["name"], (u["name"],), tuple(own), tuple(u["members"]), lookup=u_lookup))
     for g in groups:
         for member in g["members"]:
             if member not in words:

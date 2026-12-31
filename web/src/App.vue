@@ -19,6 +19,7 @@ import ResultCard from '@/components/ResultCard.vue'
 import SearchForm from '@/components/SearchForm.vue'
 import SidePanel from '@/components/SidePanel.vue'
 import MemberChips from '@/components/MemberChips.vue'
+import WordChips from '@/components/WordChips.vue'
 import { useFavorites } from '@/composables/useFavorites'
 import { loadMembers } from '@/composables/useMembers'
 import { useSearchState } from '@/composables/useSearchState'
@@ -436,18 +437,12 @@ onBeforeUnmount(() => {
       </p>
       <p v-else-if="view === 'fav'" class="tab-note">このブラウザに保存したお気に入りです。</p>
 
-      <div v-if="view === 'related' && response?.related" class="word-chips">
-        <button
-          v-for="w in response.related.words"
-          :key="w.word"
-          type="button"
-          :class="{ active: params.word === w.word }"
-          :aria-pressed="params.word === w.word"
-          @click="selectWord(w.word)"
-        >
-          {{ w.word }} <span class="count">{{ w.count.toLocaleString() }}</span>
-        </button>
-      </div>
+      <WordChips
+        v-if="view === 'related' && response?.related && response.related.words.length"
+        :words="response.related.words"
+        :active="params.word"
+        @select="selectWord"
+      />
 
       <p v-if="error" class="message error" role="alert">{{ error }}</p>
       <p v-else-if="loading" class="message" aria-live="polite">検索中…</p>
@@ -823,28 +818,6 @@ onBeforeUnmount(() => {
   color: var(--accent-strong);
   font-size: 13px;
   cursor: pointer;
-}
-
-.word-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0 0 12px;
-}
-
-.word-chips button {
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.word-chips button.active {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 .tab-note {

@@ -751,3 +751,32 @@ def test_unit_name_is_written_as_the_search_normalizes_it():
     assert dictionary.apply_aliases("遊び回り隊がね。")[0] == "アソビ★まわり隊!がね。"
     assert (unit, unit) in scanner.find("新ユニット アソビ★まわり隊!")
     assert rel.tags[unit].members == ("百灯キョーコ", "熱千めら", "鈴鳴つづり", "宙科そぴあ")
+
+
+def test_related_units_unify_canonical_and_kana():
+    # RosaMiA / SorAZ / miComet / ReGLOSS / FLOW GLOW などは正式名称 1 語に統一し、
+    # カタカナ・ひらがな表記も同じ正式名称で拾う（重複チップを出さない）
+    dictionary = load_dictionary(PROJECT_ROOT / "config" / "dictionary")
+    rel = related.load_related(PROJECT_ROOT / "config" / "dictionary", dictionary)
+    scanner = related.Scanner(rel)
+
+    azki_words = {w.word for w in rel.tags["AZKi"].words}
+    assert {"SorAZ", "RosaMiA"} <= azki_words
+    assert not {"ソラアズ", "ロザミア"} & azki_words
+
+    # カタカナ・ひらがなの発言も正式名称でヒットする
+    assert ("AZKi", "SorAZ") in scanner.find("ソラアズで歌いたい")
+    assert ("AZKi", "SorAZ") in scanner.find("そらあずのライブ")
+    assert ("AZKi", "RosaMiA") in scanner.find("ロザミア最高")
+    assert ("AZKi", "RosaMiA") in scanner.find("ろざみあコラボ")
+    assert ("さくらみこ", "miComet") in scanner.find("みこめっと可愛い")
+    assert ("風真いろは", "holoX") in scanner.find("ホロックス全員集合")
+    assert ("火威青", "ReGLOSS") in scanner.find("リグロスのみんな")
+    assert ("響咲リオナ", "FLOW GLOW") in scanner.find("フローグローの新曲")
+
+    # ユニット名のカナ検索でも関連語タブを引ける
+    assert rel.tag_of("ロザミア").name == "RosaMiA"
+    assert rel.tag_of("そらあず").name == "SorAZ"
+    assert rel.tag_of("みこめっと").name == "miComet"
+    assert rel.tag_of("リグロス").name == "ReGLOSS"
+    assert rel.tag_of("フローグロー").name == "FLOW GLOW"
