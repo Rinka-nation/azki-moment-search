@@ -8,6 +8,9 @@ AI修正（DESIGN.md 5.11）を作るスクリプトと、モデルに渡す指�
 - Claude Code は環境変数 `CLAUDE_EXE`（実行ファイルのパス）か、PATH の `claude` を使います。
   リポジトリの公開に合わせて、PC ごとのパスをコードから外しました（2026-11-12）。`pilot_ts/prep.py` は試しの出力のパスを引数で受け取ります
 - `run.py`: `data/llm/in` の入力を Claude Code の `-p`（Haiku、ツールなし）に 1 つずつ渡し、`data/llm/out` に書く
+- `gemma4/`: ローカル Gemma 4（OpenAI 互換 API、2 段審査 + 音韻距離ハードゲート）で AI修正を作るスクリプト群。
+  - `gemma4/apply.py`: 未処理配信を 1 本ずつステージング（`data/llm_exp/gemma4_prod/`）で処理・検証し、`data/llm/` へ追記反映する（`--dry-run` で対象確認、`--limit N` で本数指定可）
+  - `gemma4/prep.py`, `run.py`, `verify.py`, `phonetics.py`, `evaluate.py`: 各段の単体実行・実験比較用
 - `r2/`: 2 周目（タイムスタンプの言葉つき）の入力作成・実行・1 周目との統合
 - `prop/`: 横展開（同じ配信の同じ誤りを探して判定させる。出力は `data/llm/prop/out`）
 - `check.py`: 出力の検査。`pilot_ts/`、`verify_pilot/`、`run_pilot_ts.py` は試験の記録

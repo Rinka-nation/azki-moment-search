@@ -283,13 +283,15 @@ def main() -> None:
     p.add_argument("--max-tokens", type=int, default=0, help="0 なら通常 4096 / thinking 時 8192")
     p.add_argument("--thinking", action="store_true", help="Gemma 4 の thinking を有効にする")
     p.add_argument("--out-subdir", default="out", help="出力先サブディレクトリ（例: out, out_thinking）")
+    p.add_argument("--work-dir", type=Path, default=EXP_DIR, help="作業ディレクトリ")
     p.add_argument("--videos", nargs="*", help="対象の video_id を絞る")
     p.add_argument("--force", action="store_true", help="既存の実験出力を上書きする")
     args = p.parse_args()
+    work_dir = args.work_dir
     max_tokens = args.max_tokens or (8192 if args.thinking else 4096)
     video_filter = set(args.videos) if args.videos else None
 
-    manifest_path = EXP_DIR / "manifest.jsonl"
+    manifest_path = work_dir / "manifest.jsonl"
     if not manifest_path.exists():
         raise SystemExit(f"先に prep.py を実行してください: {manifest_path}")
 
@@ -298,9 +300,9 @@ def main() -> None:
     members = member_names(dictionary.terms)
     base_system = BASE_SYSTEM + _build_few_shot()
 
-    out_dir = EXP_DIR / args.out_subdir
+    out_dir = work_dir / args.out_subdir
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = EXP_DIR / f"run_log_{args.out_subdir}.jsonl"
+    log_path = work_dir / f"run_log_{args.out_subdir}.jsonl"
 
     done = 0
     with (
@@ -318,7 +320,7 @@ def main() -> None:
                 continue
             if done >= args.limit:
                 break
-            in_text = (EXP_DIR / "in" / f"{m['name']}.txt").read_text(encoding="utf-8")
+            in_text = (work_dir / "in" / f"{m['name']}.txt").read_text(encoding="utf-8")
             if CHUNK_SEP in in_text:
                 static_header, chunk_body = in_text.split(CHUNK_SEP, 1)
                 system_prompt = base_system + "\n## 配信情報と用語集\n" + static_header

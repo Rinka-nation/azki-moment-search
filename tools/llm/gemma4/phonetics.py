@@ -83,7 +83,22 @@ _KANA_ONLY_RE = re.compile(r"^[ぁ-ゖァ-ヺー・･\s、。,.!?！？]+$")
 _KATA_ONLY_RE = re.compile(r"^[ァ-ヺー]+$")
 _HIRA_ONLY_RE = re.compile(r"^[ぁ-ゖー]+$")
 _HONORIFICS = ("先輩", "先生", "ちゃん", "さん", "たん", "さま", "様", "くん", "殿")
-_PROTECTED_NICKNAMES = frozenset({"あずちゃん", "あずきち", "ござる", "ござるさん", "そらちゃん", "ゲス"})
+_PROTECTED_NICKNAMES = frozenset(
+    {
+        "あずちゃん",
+        "あずきち",
+        "ござる",
+        "ござるさん",
+        "そらちゃん",
+        "ゲス",
+        "アズナビ",
+        "アズナビボイス",
+        "あずナビ",
+        "あずナビボイス",
+    }
+)
+_SHORT_ACRONYM_RE = re.compile(r"^[A-Z]{2,3}$")
+_ACRONYM_FIX_RE = re.compile(r"^[A-Z]{2,4}$")
 _MAX_SPAN_WRONG = 12
 _MAX_SPAN_FIX = 14
 
@@ -408,6 +423,9 @@ def assess_phonetics(
     nums_f = _NUM_SEQ_RE.findall(min_f)
     if nums_w and nums_f and nums_w != nums_f:
         return _rej(f"数値の書き換え ({'/'.join(nums_w)}->{'/'.join(nums_f)})")
+    # 短い英字略語（例: SR→SSR, HP→MP）を別の略語へ書き換える誤爆を禁止
+    if _SHORT_ACRONYM_RE.match(min_w) and _ACRONYM_FIX_RE.match(min_f) and min_w != min_f:
+        return _rej("短い英字略語の書き換え")
     # 2 文字の純カタカナ語を倍以上の別語へ展開する誤爆（例: ゲス→ゲッサー）を禁止
     if _KATA_ONLY_RE.match(min_w) and len(min_w) <= 2 and len(min_f) >= len(min_w) * 2:
         return _rej("短いカタカナ語の過剰展開")

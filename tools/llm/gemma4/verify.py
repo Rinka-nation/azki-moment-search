@@ -217,6 +217,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Stage 1 候補を音韻診断＋LLM＋厳格ゲートで審査する")
     p.add_argument("--in-subdir", default="out")
     p.add_argument("--out-subdir", default="out_verified")
+    p.add_argument("--work-dir", type=Path, default=EXP_DIR, help="作業ディレクトリ")
     p.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     p.add_argument("--allow-medium", action="store_true", help="confidence=medium も許容する")
     p.add_argument("--thinking", action="store_true", help="モデルの thinking を有効にする")
@@ -227,8 +228,9 @@ def main() -> None:
     p.add_argument("--force", action="store_true")
     args = p.parse_args()
 
+    work_dir = args.work_dir
     video_filter = set(args.videos) if args.videos else None
-    manifest_path = EXP_DIR / "manifest.jsonl"
+    manifest_path = work_dir / "manifest.jsonl"
     if not manifest_path.exists():
         raise SystemExit(f"manifest がありません: {manifest_path}")
 
@@ -238,10 +240,10 @@ def main() -> None:
     names = official_names(dictionary.terms)
     members = member_names(dictionary.terms)
 
-    in_dir = EXP_DIR / args.in_subdir
-    out_dir = EXP_DIR / args.out_subdir
+    in_dir = work_dir / args.in_subdir
+    out_dir = work_dir / args.out_subdir
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = EXP_DIR / f"run_log_{args.out_subdir}.jsonl"
+    log_path = work_dir / f"run_log_{args.out_subdir}.jsonl"
     # 同一配信内の既出確定語彙を次チャンクの優先語彙・正規化マップへ引き継ぐ
     stream_verified_vocab: dict[str, set[str]] = {}
 
@@ -271,7 +273,7 @@ def main() -> None:
                 out_file.write_text("", encoding="utf-8")
                 continue
 
-            in_text = (EXP_DIR / "in" / f"{m['name']}.txt").read_text(encoding="utf-8")
+            in_text = (work_dir / "in" / f"{m['name']}.txt").read_text(encoding="utf-8")
             ctx_header = _compact_context(in_text)
             prev_verified = stream_verified_vocab.setdefault(m["video_id"], set())
             domain_vocab = _extract_structured_vocab(ctx_header) | prev_verified

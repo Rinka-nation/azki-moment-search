@@ -50,3 +50,8 @@ category = "game"   # ぽこあポケモンで AZKi が主人公に付けた名�
 canonical = "ポカジャン"
 reading = "ぽかじゃん"
 category = "game"   # ホロドリのミニゲーム
+
+[[term]]
+canonical = "7 Days to Die"
+reading = "せぶんでいずとぅだい"
+category = "game"   # #ホロ7DTD でプレイするサバイバルゲーム

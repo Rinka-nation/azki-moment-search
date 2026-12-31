@@ -343,14 +343,18 @@ def main() -> None:
     p.add_argument("video_ids", nargs="+", help="対象にする video_id")
     p.add_argument("--chunk-size", type=int, default=CHUNK_SIZE)
     p.add_argument("--max-chunks", type=int, help="1 配信あたりの最大チャンク数（実験用）")
+    p.add_argument("--work-dir", type=Path, default=EXP_DIR, help="作業ディレクトリ")
     args = p.parse_args()
     manifest = build_chunks(
-        args.video_ids, chunk_size=args.chunk_size, max_chunks_per_video=args.max_chunks
+        args.video_ids,
+        out_dir=args.work_dir,
+        chunk_size=args.chunk_size,
+        max_chunks_per_video=args.max_chunks,
     )
     if not manifest:
         raise SystemExit("対象チャンクが 0 件でした")
     avg = sum(m["chars"] for m in manifest) // len(manifest)
-    print(f"prepared {len(manifest)} chunks in {EXP_DIR} (avg {avg:,} chars)")
+    print(f"prepared {len(manifest)} chunks in {args.work_dir} (avg {avg:,} chars)")
 
 
 if __name__ == "__main__":

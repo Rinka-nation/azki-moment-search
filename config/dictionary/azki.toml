@@ -565,3 +565,9 @@ category = "other"   # サッカー選手 三浦知良
 canonical = "ジオゲ部"
 reading = "じおげぶ"
 category = "azki"   # AZKi・熱千めらのコラボ名
+
+[[term]]
+canonical = "あずナビボイス"
+reading = "あずなびぼいす"
+aliases = ["アズナビボイス"]
+category = "azki"   # AZKi のナビゲーションボイス企画
