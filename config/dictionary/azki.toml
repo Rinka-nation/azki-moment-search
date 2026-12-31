@@ -560,3 +560,8 @@ fuzzy = false
 canonical = "キングカズ"
 reading = "きんぐかず"
 category = "other"   # サッカー選手 三浦知良
+
+[[term]]
+canonical = "ジオゲ部"
+reading = "じおげぶ"
+category = "azki"   # AZKi・熱千めらのコラボ名

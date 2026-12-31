@@ -12,6 +12,12 @@ reading = "じおげ"
 category = "game"
 
 [[term]]
+canonical = "ゲス"
+reading = "げす"
+category = "game"   # GeoGuessr の guess（ゲッサーとは別の用語。短いのであいまい一致なし）
+fuzzy = false
+
+[[term]]
 canonical = "マイクラ"
 reading = "まいくら"
 aliases = ["Minecraft", "マインクラフト"]
