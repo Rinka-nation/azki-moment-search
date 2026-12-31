@@ -577,7 +577,7 @@ async function runSearch(page, query, charDelay = 62) {
   await sleep(480)
 }
 
-async function clickWordChip(page, word) {
+async function clickWordChip(page, word, { dwellMs = 1550, scrollPx = 0 } = {}) {
   const rx = new RegExp(`^${escapeRegExp(word)}\\s`)
   const chip = page.locator('.word-chips button[data-chip]', { hasText: rx }).first()
   if (!(await chip.isVisible().catch(() => false))) {
@@ -590,7 +590,15 @@ async function clickWordChip(page, word) {
   if (await chip.isVisible().catch(() => false)) {
     await visualClick(page, chip)
     await page.waitForSelector('article.card', { timeout: 10000 }).catch(() => null)
-    await sleep(1100)
+    if (scrollPx > 0) {
+      await sleep(Math.round(dwellMs * 0.45))
+      await page.evaluate((px) => window.scrollBy({ top: px, behavior: 'smooth' }), scrollPx)
+      await sleep(Math.round(dwellMs * 0.55))
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+      await sleep(280)
+    } else {
+      await sleep(dwellMs)
+    }
   }
 }
 
@@ -736,7 +744,7 @@ async function main() {
       'AZKiの配信から「あの発言」を秒で検索',
       '約600配信の自動字幕＆タイムスタンプを横断検索（非公式ファンツール）',
     )
-    await sleep(1700)
+    await sleep(1900)
     await page.screenshot({ path: path.join(shotsDir, '01_opening.png') })
 
     // === 1. 通常検索: こんあずき → 無理無理かたつむり → ワールドオブタンクス ===
@@ -746,10 +754,14 @@ async function main() {
       'まずは普通に検索「こんあずき」',
       '覚えている言葉を入れるだけで、該当配信と秒数が一瞬でヒット',
     )
-    await runSearch(page, 'こんあずき', 65)
+    await runSearch(page, 'こんあずき', 70)
     await assertNoAdminUi(page)
-    await sleep(1200)
+    await sleep(900)
     await page.screenshot({ path: path.join(shotsDir, '02_konazki.png') })
+    await page.evaluate(() => window.scrollBy({ top: 280, behavior: 'smooth' }))
+    await sleep(1150)
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+    await sleep(320)
 
     await setTelop(
       page,
@@ -757,9 +769,13 @@ async function main() {
       '「無理無理かたつむり」表記ゆれも読み一致でヒット',
       '句読点や自動字幕の誤変換があっても、辞書補正＋読み検索で拾えます',
     )
-    await runSearch(page, '無理無理かたつむり', 55)
-    await sleep(1300)
+    await runSearch(page, '無理無理かたつむり', 60)
+    await sleep(900)
     await page.screenshot({ path: path.join(shotsDir, '03_katatsumuri.png') })
+    await page.evaluate(() => window.scrollBy({ top: 300, behavior: 'smooth' }))
+    await sleep(1250)
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+    await sleep(320)
 
     await setTelop(
       page,
@@ -767,8 +783,8 @@ async function main() {
       '意外なゲームを語っている一面も「ワールドオブタンクス」',
       'AI補正で「ワールドオプダンクス」もヒット（※自動字幕＋AI補正のため誤記あり）',
     )
-    await runSearch(page, 'ワールドオブタンクス', 55)
-    await sleep(600)
+    await runSearch(page, 'ワールドオブタンクス', 60)
+    await sleep(750)
     const aiOnlyCard = page
       .locator('article.card')
       .filter({ has: page.locator('.badge.ai', { hasText: 'AI修正' }) })
@@ -779,8 +795,8 @@ async function main() {
       : page.locator('article.card button.link', { hasText: '字幕原文を見る' }).first()
     if (await rawBtn.isVisible().catch(() => false)) {
       await visualClick(page, rawBtn)
-      await page.evaluate(() => window.scrollBy({ top: 180, behavior: 'smooth' }))
-      await sleep(1500)
+      await page.evaluate(() => window.scrollBy({ top: 220, behavior: 'smooth' }))
+      await sleep(1700)
     }
     await page.screenshot({ path: path.join(shotsDir, '04_wot_ai.png') })
     const playBtn = (await aiOnlyCard.count())
@@ -788,7 +804,7 @@ async function main() {
       : page.locator('article.card button.play').first()
     if (await playBtn.isVisible().catch(() => false)) {
       await moveCursorToLocator(page, playBtn)
-      await sleep(700)
+      await sleep(850)
     }
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
     await sleep(350)
@@ -803,7 +819,7 @@ async function main() {
     const membersBtn = page.locator('button.tool', { hasText: 'ホロメンから探す' })
     await visualClick(page, membersBtn)
     await page.waitForSelector('.picker button.cell', { timeout: 10000 })
-    await sleep(1300)
+    await sleep(2200)
     await page.screenshot({ path: path.join(shotsDir, '05_member_picker.png') })
 
     // ときのそら
@@ -816,15 +832,16 @@ async function main() {
       'ときのそら：「SorAZ」「あん肝」で話題を絞り込み',
       '正式名称 1 チップでカタカナ・ひらがな表記の発言もまとめてヒット',
     )
-    await sleep(600)
-    await clickWordChip(page, 'SorAZ')
+    await sleep(950)
+    await clickWordChip(page, 'SorAZ', { dwellMs: 1850, scrollPx: 220 })
     await page.screenshot({ path: path.join(shotsDir, '06_sora_soraz.png') })
-    await clickWordChip(page, 'あん肝')
+    await clickWordChip(page, 'あん肝', { dwellMs: 1650, scrollPx: 180 })
     await page.screenshot({ path: path.join(shotsDir, '07_sora_ankimo.png') })
 
     // 風真いろは
     await visualClick(page, membersBtn)
     await page.waitForSelector('.picker button.cell', { timeout: 10000 })
+    await sleep(450)
     const irohaCell = page.locator('.picker button.cell[title^="風真いろは"]').first()
     await visualClick(page, irohaCell)
     await page.waitForSelector('.word-chips button[data-chip]', { timeout: 10000 })
@@ -834,10 +851,10 @@ async function main() {
       '風真いろは：「あずいろ」「holoX」で話題を絞り込み',
       'ユニットやコラボ名から、気になるやり取りをすぐ探せます',
     )
-    await sleep(600)
-    await clickWordChip(page, 'あずいろ')
+    await sleep(950)
+    await clickWordChip(page, 'あずいろ', { dwellMs: 1850, scrollPx: 220 })
     await page.screenshot({ path: path.join(shotsDir, '08_iroha_azuiro.png') })
-    await clickWordChip(page, 'holoX')
+    await clickWordChip(page, 'holoX', { dwellMs: 1650, scrollPx: 180 })
     await page.screenshot({ path: path.join(shotsDir, '09_iroha_holox.png') })
 
     // === 3. タイムスタンプ: 悲鳴助かる ===
@@ -847,7 +864,7 @@ async function main() {
       '作者（霧島リンカ）のタイムスタンプを収録',
       '「悲鳴助かる」で検索すると、あずきちの良質な悲鳴が 590 件ヒット！',
     )
-    await runSearch(page, '悲鳴助かる', 65)
+    await runSearch(page, '悲鳴助かる', 70)
     const tsBtn = page.locator('.others button', { hasText: 'タイムスタンプ' }).first()
     if (await tsBtn.isVisible().catch(() => false)) {
       await visualClick(page, tsBtn)
@@ -855,12 +872,12 @@ async function main() {
       await sleep(1300)
     }
     await page.screenshot({ path: path.join(shotsDir, '10_himei_ts.png') })
-    await page.evaluate(() => window.scrollBy({ top: 220, behavior: 'smooth' }))
-    await sleep(1400)
+    await page.evaluate(() => window.scrollBy({ top: 380, behavior: 'smooth' }))
+    await sleep(1650)
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
     await sleep(350)
 
-    // === 4. 条件検索（開いてさらっと紹介） ===
+    // === 4. 条件検索（開いてゆっくり見せる） ===
     await setTelop(
       page,
       '4/5 条件検索',
@@ -870,11 +887,16 @@ async function main() {
     const optionsBtn = page.locator('button.tool', { hasText: '条件' })
     await visualClick(page, optionsBtn)
     await page.waitForSelector('.options', { timeout: 5000 }).catch(() => null)
-    await sleep(1300)
+    await sleep(1600)
     await page.screenshot({ path: path.join(shotsDir, '11_options.png') })
     const titleInput = page.locator('.options input[type="text"]').first()
     if (await titleInput.isVisible().catch(() => false)) {
       await moveCursorToLocator(page, titleInput)
+      await sleep(1300)
+    }
+    const exactBox = page.locator('.options input[type="checkbox"]').first()
+    if (await exactBox.isVisible().catch(() => false)) {
+      await moveCursorToLocator(page, exactBox)
       await sleep(1400)
     }
 
@@ -891,7 +913,7 @@ async function main() {
       const s = document.getElementById('__promo_mobile_showcase')
       if (s) s.classList.add('visible')
     })
-    await sleep(5200)
+    await sleep(4800)
     await page.screenshot({ path: path.join(shotsDir, '12_mobile_showcase.png') })
 
     // === 6. 終了画面 ===
@@ -899,7 +921,7 @@ async function main() {
       const ec = document.getElementById('__promo_endcard')
       if (ec) ec.classList.add('visible')
     })
-    await sleep(3800)
+    await sleep(3600)
     await page.screenshot({ path: path.join(shotsDir, '13_endcard.png') })
 
     const frames = await recorder.stop()
