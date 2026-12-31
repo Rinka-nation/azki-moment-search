@@ -48,17 +48,17 @@ const badgeText = computed(() => {
 // ラベルの意味。モーダルを開かないと分からなかった（2026-11-12、外部の試用での指摘）。
 // スマホにはホバーが無いので、title に加えて押すと下に出す
 const BADGE_HELP: Record<string, string> = {
-  原文: '検索語が元の字幕にそのまま出てくる発言です',
-  補正: '辞書で直した字幕で一致した発言です（下線が直した箇所）',
-  AI修正: 'AI が直した字幕で一致した発言です。AI の修正にも誤りがあります',
-  読み: '表記は違うが、語の読みが検索語と同じ発言です',
-  候補: '読みが近いだけの補正候補で一致した発言です。誤検出を含みます',
-  '読み(部分)': '語の途中で読みが一致した発言です。誤検出を含みます',
-  スパチャ読み: 'スーパーチャットの名前を読み上げている部分にだけ一致した発言です',
+  原文: '検索語が元の字幕にそのまま含まれる発言です',
+  補正: '辞書で補正した字幕に一致した発言です（下線が補正箇所）',
+  AI修正: 'AI で補正した字幕に一致した発言です（誤りが含まれる場合があります）',
+  読み: '表記は異なりますが、読みが検索語と一致する発言です',
+  候補: '読みが近い補正候補に一致した発言です（誤検出を含みます）',
+  '読み(部分)': '語の途中で読みが一致した発言です（誤検出を含みます）',
+  スパチャ読み: 'スパチャ読みの部分にのみ一致した発言です',
   タイムスタンプ: '作者（霧島リンカ）が投稿したタイムスタンプコメントです',
   関連語: 'ホロメンの呼び名・用語・曲名など、検索した人に関係する言葉を含む発言です',
 }
-const AI_HELP = 'この発言は、AI が字幕を直した文で表示しています。AI の修正にも誤りがあります'
+const AI_HELP = 'AI で誤認識を補正した字幕です（誤りが含まれる場合があります）'
 const badgeHelp = computed(() =>
   relatedWords.value.length > 0 ? BADGE_HELP['関連語']! : (BADGE_HELP[badgeText.value] ?? ''),
 )
@@ -178,7 +178,7 @@ function play(sec: number) {
       <button
         type="button"
         class="play"
-        :title="playing ? 'プレーヤーを閉じる' : 'この場面から再生'"
+        :title="playing ? 'プレイヤーを閉じる' : 'この場面から再生'"
         @click="playing ? emit('play', null) : play(hit.sec)"
       >
         {{ playing ? '■ 閉じる' : '▶ 再生' }}
@@ -197,7 +197,7 @@ function play(sec: number) {
       <p v-if="editError" class="note error">{{ editError }}</p>
       <div class="edit-actions">
         <button type="submit" class="play" :disabled="saving || !draft.trim()">{{ saving ? '保存中…' : '保存' }}</button>
-        <button type="button" class="ghost" @click="editing = false">やめる</button>
+        <button type="button" class="ghost" @click="editing = false">キャンセル</button>
         <span class="note">手元にすぐ反映。本番には次の publish で出ます</span>
       </div>
     </form>

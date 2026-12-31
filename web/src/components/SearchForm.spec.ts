@@ -41,7 +41,7 @@ describe('SearchForm', () => {
 
     const optBtn = w.findAll('button.tool').find((b) => b.text().includes('条件'))!
     await optBtn.trigger('click')
-    await w.findAll('button.link').find((b) => b.text() === '条件を元に戻す')!.trigger('click')
+    await w.findAll('button.link').find((b) => b.text() === '条件をリセット')!.trigger('click')
     expect(params.title).toBe('')
     expect(w.emitted('search')).toHaveLength(1)
     w.unmount()

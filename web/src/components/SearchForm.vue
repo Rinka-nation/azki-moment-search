@@ -23,7 +23,7 @@ const SUBTITLE_TABS: Tab[] = ['match', 'related']
 const kinds: { id: Tab; label: string; note: string }[] = [
   { id: 'match', label: '字幕', note: '一致・関連語のタブ' },
   { id: 'ts', label: 'タイムスタンプ', note: '作者のタイムスタンプ' },
-  { id: 'maybe', label: 'もしかして', note: '読みが近いだけのもの' },
+  { id: 'maybe', label: 'もしかして', note: '読みが近い候補' },
   { id: 'readout', label: 'スパチャ読み', note: '名前の読み上げにだけ一致' },
 ]
 
@@ -172,10 +172,10 @@ function reset() {
       </div>
       <label class="check">
         <input v-model="params.exact" type="checkbox" @change="emit('search')" />
-        <span>完全一致<small>（書いたとおりの表記だけ。読みやあいまい一致を使わない）</small></span>
+        <span>完全一致<small>（入力した表記のみで検索。読み一致を使わない）</small></span>
       </label>
       <div class="option-actions">
-        <button type="button" class="link" @click="reset">条件を元に戻す</button>
+        <button type="button" class="link" @click="reset">条件をリセット</button>
         <button type="submit" class="apply">この条件で検索</button>
       </div>
     </div>

@@ -20,7 +20,7 @@ const emit = defineEmits<{ about: [] }>()
         <li>
           <span class="tag match">関連語</span>
           <div>
-            <b>ホロメンの名前から、話題まで</b>
+            <b>ホロメンの名前で関連する話題も探せる</b>
             <p>名前で探すと、AZKi さんがよく使う呼び名や用語などの発言も、関連語のタブに出ます。</p>
           </div>
         </li>
@@ -34,16 +34,16 @@ const emit = defineEmits<{ about: [] }>()
         <li>
           <span class="tag ai">下線</span>
           <div>
-            <b>直した字幕には下線</b>
+            <b>補正した字幕には下線</b>
             <p>
               <span class="u solid">辞書</span>・<span class="u dotted">AI</span>・<span class="u dashed">候補</span>
-              の 3 種類。元の字幕は「字幕原文を見る」で見られます。
+              の 3 種類。元の字幕は「字幕原文を見る」から確認できます。
             </p>
           </div>
         </li>
       </ul>
       <p class="foot">
-        結果のラベルを押すと、意味が出ます。
+        各カードのラベルをクリックすると説明を表示します。
         <button type="button" class="link" @click="emit('about')">このサイトについて</button>
       </p>
     </section>

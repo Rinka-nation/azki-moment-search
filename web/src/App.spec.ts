@@ -168,7 +168,7 @@ describe('capped counts', () => {
     expect(w.find('.others').text()).toContain('タイムスタンプ 224')
     expect(w.find('.others').text()).not.toContain('224+')
     expect(w.find('.others').text()).toContain('もしかして 588+')
-    expect(w.find('.capped-note').text()).toContain('新しい 1 万件の中で数えた')
+    expect(w.find('.capped-note').text()).toContain('新しい方から 1 万件までの集計')
     w.unmount()
   })
 
@@ -195,7 +195,7 @@ describe('capped counts', () => {
 describe('first screen', () => {
   it('shows the hero with the scale and no tabs before searching', async () => {
     const { w } = await open('/')
-    expect(w.find('.lead').text()).toContain('非公式のファンツール')
+    expect(w.find('.lead').text()).toContain('非公式ファンツール')
     expect(w.find('.scale').text()).toContain('本の配信')
     expect(w.find('.tabs').exists()).toBe(false)
     expect(w.find('aside.side').text()).toContain('このサイトでの探し方')

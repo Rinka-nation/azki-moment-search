@@ -45,7 +45,7 @@ const cols = computed(() => Math.min(MAX_COLS, Math.max(1, ...rows.value.map((r)
 
 <template>
   <div class="picker">
-    <p class="hint">押すと、AZKi がよく使う呼び名で検索して、関連する話題も出します</p>
+    <p class="hint">選ぶと AZKi さんがよく使う呼び名で検索し、関連する話題も表示します</p>
     <p v-if="error" class="hint">読み込めませんでした: {{ error }}</p>
     <p v-else-if="!members" class="hint">読み込み中…</p>
     <ul v-else class="groups" :style="{ '--cols': cols }">

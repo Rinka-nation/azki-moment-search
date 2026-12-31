@@ -45,11 +45,11 @@ const examples = ['かいたくしゃ', 'じおげっさー', 'ござるさん',
 
 // 説明は 1 行に収まる長さにする。詳しい見方は「このサイトについて」
 const tabs: { id: Tab; label: string; note: string }[] = [
-  { id: 'match', label: '一致', note: '下線は直した箇所。元の字幕は「字幕原文を見る」で見られます' },
+  { id: 'match', label: '一致', note: '下線は補正箇所です。元の字幕は「字幕原文を見る」から確認できます' },
   { id: 'related', label: '関連語', note: '呼び名・用語・曲名など、その人に関係する言葉です' },
   { id: 'ts', label: 'タイムスタンプ', note: '作者が投稿したタイムスタンプコメントです' },
-  { id: 'maybe', label: 'もしかして', note: '読みが近いだけのものも含みます' },
-  { id: 'readout', label: 'スパチャ読み', note: '名前の読み上げの部分にだけ一致した発言です' },
+  { id: 'maybe', label: 'もしかして', note: '読みが近い候補も含みます' },
+  { id: 'readout', label: 'スパチャ読み', note: 'スパチャ読みの部分にのみ一致した発言です' },
 ]
 
 // タブに並べるのは字幕の 一致・関連語 だけ。ほかの結果は 条件 で選び、タブの下に件数を出す（スマホで右にはみ出して
@@ -351,8 +351,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="icon-btn"
-          :aria-label="theme === 'dark' ? '明るい配色にする' : '暗い配色にする'"
-          :title="theme === 'dark' ? '明るい配色にする' : '暗い配色にする'"
+          :aria-label="theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'"
+          :title="theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'"
           @click="toggleTheme"
         >
           {{ theme === 'dark' ? '☀' : '☾' }}
@@ -375,7 +375,7 @@ onBeforeUnmount(() => {
     <!-- 最初の画面は見出し・説明・収録データの数字を大きく出し、検索した後は検索欄だけにする（2026-11-12 霧島リンカさん。殺風景さの改善） -->
     <section class="hero" :class="{ compact }">
       <div v-if="!compact" class="hero-text">
-        <p class="lead">AZKi さんの配信の字幕から発言を探して、<wbr />その場面から再生できる非公式のファンツールです。</p>
+        <p class="lead">AZKi さんの配信字幕から発言を検索し、<wbr />その場面から再生できる非公式ファンツールです。</p>
         <p v-if="stats" class="scale">
           {{ stats.streams.toLocaleString() }} 本の配信、{{ stats.utterances.toLocaleString() }} 件の発言から探せます
           <span class="built">（{{ stats.built_at?.slice(0, 10).replaceAll('-', '/') }} 時点）</span>
@@ -421,7 +421,7 @@ onBeforeUnmount(() => {
     </p>
     <!-- 1 万件は search.COUNT_LIMIT（件数を数える上限。ISS-23） -->
     <p v-if="view !== 'fav' && response?.capped.length" class="capped-note">
-      + の付いた件数は、多いため新しい 1 万件の中で数えたものです
+      + が付いた件数は、新しい方から 1 万件までの集計です
     </p>
     <!-- v-else にすると、ほかの結果が無いときや断られたとき（0 件・2 文字の完全一致）にお気に入りの見出しが出てしまう -->
     <div v-if="view === 'fav'" class="fav-head">
@@ -452,7 +452,7 @@ onBeforeUnmount(() => {
       <p v-if="error" class="message error" role="alert">{{ error }}</p>
       <p v-else-if="loading" class="message" aria-live="polite">検索中…</p>
       <div v-else-if="view !== 'fav' && !params.q.trim()" class="welcome">
-        <p>かな・カタカナでも、漢字や英語の言葉を探せます。</p>
+        <p>ひらがな・カタカナでも、漢字や英語の発言を探せます。</p>
         <div class="examples">
           <span>例:</span>
           <button v-for="q in examples" :key="q" type="button" @click="searchExample(q)">{{ q }}</button>
@@ -465,7 +465,7 @@ onBeforeUnmount(() => {
         <ul class="hints">
           <li v-if="params.exact">完全一致を外すと、表記が少し違うものも探せます</li>
           <li v-if="filtered">条件（タイトル・日付）の絞り込みを外してみてください</li>
-          <li>ひらがな・カタカナで書いたり、短い言葉にしたりすると見つかることがあります</li>
+          <li>ひらがな・カタカナに変える、単語を短くするなどで見つかることがあります</li>
         </ul>
       </div>
 

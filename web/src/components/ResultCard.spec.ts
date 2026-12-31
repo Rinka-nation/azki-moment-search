@@ -32,10 +32,10 @@ describe('badge help', () => {
   it('explains the label on tap and hover', async () => {
     const w = mount(ResultCard, { props: { hit: hit('読み', 3), words: [], playing: false } })
     const badge = w.get('button.badge')
-    expect(badge.attributes('title')).toContain('読みが検索語と同じ')
+    expect(badge.attributes('title')).toContain('読みが検索語と一致する')
     expect(w.find('.help').exists()).toBe(false)
     await badge.trigger('click')
-    expect(w.get('.help').text()).toContain('読みが検索語と同じ')
+    expect(w.get('.help').text()).toContain('読みが検索語と一致する')
     await badge.trigger('click')
     expect(w.find('.help').exists()).toBe(false)
   })
